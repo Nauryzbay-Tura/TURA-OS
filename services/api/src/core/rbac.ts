@@ -10,7 +10,7 @@ export const PERMISSIONS = [
   'finance.read', 'finance.write', 'finance.confirm', 'payout.manage',
   'partner.read', 'partner.write', 'partner.portal',
   'dashboard.read', 'analytics.marketing', 'settings.manage', 'users.manage', 'audit.read',
-  'family.portal',
+  'family.portal', 'specialist.verify', 'quality.read', 'retention.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -23,11 +23,11 @@ const PRO: Permission[] = ['marketplace.participate', 'session.report', 'inciden
 export const ROLE_MATRIX: Record<string, { name: string; privileged?: boolean; perms: Permission[] }> = {
   owner: { name: 'Владелец', privileged: true, perms: ALL_MGMT },
   super_admin: { name: 'Супер-администратор', privileged: true, perms: ALL_MGMT },
-  medical_director: { name: 'Медицинский директор', privileged: true, perms: ['lead.read', 'patient.read', 'patient.write', 'clinical.read', 'clinical.write', 'clinical.sign', 'document.approve', 'course.read', 'course.write', 'assignment.manage', 'assignment.confirm', 'session.confirm', 'incident.report', 'incident.review', 'dashboard.read'] },
-  clinical_supervisor: { name: 'Клинический руководитель', privileged: true, perms: ['patient.read', 'clinical.read', 'clinical.write', 'course.read', 'assignment.manage', 'session.confirm', 'incident.report', 'incident.review', 'dashboard.read'] },
-  regional_manager: { name: 'Региональный менеджер', perms: ['lead.read', 'lead.write', 'patient.read', 'patient.write', 'course.read', 'course.write', 'assignment.manage', 'assignment.confirm', 'finance.read', 'dashboard.read', 'partner.read'] },
+  medical_director: { name: 'Медицинский директор', privileged: true, perms: ['specialist.verify', 'quality.read', 'retention.manage', 'lead.read', 'patient.read', 'patient.write', 'clinical.read', 'clinical.write', 'clinical.sign', 'document.approve', 'course.read', 'course.write', 'assignment.manage', 'assignment.confirm', 'session.confirm', 'incident.report', 'incident.review', 'dashboard.read'] },
+  clinical_supervisor: { name: 'Клинический руководитель', privileged: true, perms: ['quality.read', 'retention.manage', 'patient.read', 'clinical.read', 'clinical.write', 'course.read', 'assignment.manage', 'session.confirm', 'incident.report', 'incident.review', 'dashboard.read'] },
+  regional_manager: { name: 'Региональный менеджер', perms: ['retention.manage', 'lead.read', 'lead.write', 'patient.read', 'patient.write', 'course.read', 'course.write', 'assignment.manage', 'assignment.confirm', 'finance.read', 'dashboard.read', 'partner.read'] },
   partnership_manager: { name: 'Менеджер партнёрств', perms: ['partner.read', 'partner.write', 'lead.read', 'analytics.marketing'] },
-  sales_manager: { name: 'Менеджер продаж', perms: ['lead.read', 'lead.write', 'patient.read', 'patient.write', 'course.read', 'course.write', 'assignment.manage', 'finance.write', 'partner.read'] },
+  sales_manager: { name: 'Менеджер продаж', perms: ['retention.manage', 'lead.read', 'lead.write', 'patient.read', 'patient.write', 'course.read', 'course.write', 'assignment.manage', 'finance.write', 'partner.read'] },
   finance_manager: { name: 'Финансовый менеджер', privileged: true, perms: ['patient.read', 'course.read', 'finance.read', 'finance.write', 'finance.confirm', 'payout.manage', 'dashboard.read'] },
   marketing_manager: { name: 'Маркетолог', perms: ['analytics.marketing'] },
   instructor: { name: 'Инструктор', perms: PRO },
@@ -126,6 +126,13 @@ export async function assertPatientAccess(db: Db, ctx: Ctx, patientId: string, k
                or (a.status='completed' and coalesce(c.completed_at, now()) > now() - interval '30 days'))`,
       [patientId, ctx.specialistId]);
     if (a) return;
+    // one-off substitute: access while the visit is scheduled and for 30 days after it took place
+    const sub = await one(db,
+      `select 1 from therapy_sessions ts join courses c on c.id=ts.course_id left join assignments a on a.id=ts.assignment_id
+        where c.patient_id=$1 and ts.specialist_id=$2 and a.specialist_id is distinct from $2
+          and (ts.status='scheduled' or (ts.status='completed' and ts.scheduled_start > now() - interval '30 days'))`,
+      [patientId, ctx.specialistId]);
+    if (sub) return;
   }
   throw hidden('patient');
 }

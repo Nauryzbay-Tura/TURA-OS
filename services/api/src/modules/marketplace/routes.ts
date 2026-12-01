@@ -10,6 +10,7 @@ import { reportIncident } from '../clinical.js';
 import { rank, Candidate, DEFAULT_WEIGHTS, MatchWeights } from './matching.js';
 import { resolvePlan, sessionAccrual } from '../compensation.js';
 import { assertPeriodOpen } from '../periods.js';
+import { planSlots, localTs } from '../dispatch/planner.js';
 
 const TZ = 'Asia/Almaty';
 
@@ -22,16 +23,6 @@ export function planDates(startDate: string, n: number): string[] {
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
-}
-
-async function slotConflicts(db: Db, specialistId: string, dates: string[], time: string, minutes: number, excludeAssignmentId?: string): Promise<number> {
-  const r = await one(db, `
-    with slots as (select (d::date + $3::time) at time zone '${TZ}' as s from unnest($2::text[]) d)
-    select count(*)::int n from slots join therapy_sessions ts on ts.specialist_id=$1 and ts.status in ('scheduled','completed')
-     and ts.assignment_id is distinct from $5::uuid
-     and tstzrange(ts.scheduled_start, ts.scheduled_end) && tstzrange(slots.s, slots.s + make_interval(mins => $4))`,
-    [specialistId, dates, time, minutes, excludeAssignmentId ?? null]);
-  return r.n;
 }
 
 async function weights(db: Db, orgId: string): Promise<MatchWeights> {
@@ -47,7 +38,6 @@ async function loadAssignment(db: Db, ctx: Ctx, id: string) {
 }
 
 export async function computeMatches(db: Db, ctx: Ctx, a: any) {
-  const dates = a.start_date && a.session_time ? planDates(a.start_date, a.sessions_count) : [];
   const sps = await q(db, `
     select sp.*, u.full_name,
       coalesce(array(select competency_code from specialist_competencies sc where sc.specialist_id=sp.id and sc.verified_at is not null
@@ -59,11 +49,15 @@ export async function computeMatches(db: Db, ctx: Ctx, a: any) {
      where u.organization_id=$1`, [ctx.orgId]);
   const cands: Candidate[] = [];
   for (const s of sps) {
+    const plan = a.start_date && a.session_time && s.is_active
+      ? await planSlots(db, { specialistId: s.id, startDate: a.start_date, time: a.session_time, minutes: a.session_minutes, count: a.sessions_count, district: a.district, patientId: a.patient_id, excludeAssignmentId: a.id })
+      : null;
     cands.push({
       specialistId: s.id, name: s.full_name, isActive: s.is_active, maxRiskLevel: s.max_risk_level, level: s.tura_level,
       verifiedCompetencies: s.comps, districts: s.districts, languages: s.languages, qualityScore: s.quality_score,
       activeCourses: s.active_courses, maxActiveCourses: s.max_active_courses, treatedPatientIds: s.treated,
-      hasScheduleConflict: dates.length ? (await slotConflicts(db, s.id, dates, a.session_time, a.session_minutes, a.id)) > 0 : false,
+      hasScheduleConflict: !!(a.start_date && a.session_time) && !plan,
+      startShiftDays: plan ? Math.round((localTs(plan.firstDate, '00:00').getTime() - localTs(a.start_date, '00:00').getTime()) / 864e5) : 0,
     });
   }
   return rank({ requiredCompetencies: a.required_competencies, riskLevel: a.risk_level, complexity: a.complexity, district: a.district,
@@ -179,8 +173,9 @@ export async function marketplaceRoutes(app: FastifyInstance) {
       if (!o) throw hidden('offer');
       const a = await one(t, `select * from assignments where id=$1 for update`, [o.assignment_id]);
       if (a.status !== 'offered' || o.status !== 'offered') throw conflict('Назначение уже принято другим специалистом или закрыто');
-      const dates = planDates(a.start_date, a.sessions_count);
-      if (await slotConflicts(t, c.specialistId!, dates, a.session_time, a.session_minutes)) throw conflict('Конфликт с вашим расписанием');
+      const pt = await one(t, `select co.patient_id from courses co where co.id=$1`, [a.course_id]);
+      const plan = await planSlots(t, { specialistId: c.specialistId!, startDate: a.start_date, time: a.session_time, minutes: a.session_minutes, count: a.sessions_count, district: a.district, patientId: pt.patient_id, excludeAssignmentId: a.id });
+      if (!plan) throw conflict('Нет свободных слотов в вашем расписании на весь курс');
       await q(t, `update assignment_offers set status='accepted', responded_at=now() where id=$1`, [id]);
       await q(t, `update assignments set status='accepted', specialist_id=$2 where id=$1`, [a.id, c.specialistId]);
       await audit(t, c, 'offer.accept', 'assignment_offer', id);
@@ -207,12 +202,12 @@ export async function marketplaceRoutes(app: FastifyInstance) {
       // A-10: no home visits without recorded consent to data processing and to treatment.
       const cons = await q(t, `select distinct kind from consents where patient_id=$1 and revoked_at is null and kind in ('personal_data','medical_treatment')`, [a.patient_id]);
       if (cons.length < 2) throw conflict('Нет действующих согласий пациента на обработку данных и медицинское вмешательство');
-      const dates = planDates(a.start_date, a.sessions_count);
-      if (await slotConflicts(t, a.specialist_id, dates, a.session_time, a.session_minutes)) throw conflict('Конфликт расписания специалиста');
       const maxSeq = (await one(t, `select coalesce(max(seq),0)::int m, count(*) filter (where status='completed')::int done from therapy_sessions where course_id=$1`, [a.course_id]));
       // On replacement, only the remaining sessions are scheduled.
       const remaining = a.sessions_count - maxSeq.done;
-      const slots = dates.slice(0, remaining);
+      const plan = await planSlots(t, { specialistId: a.specialist_id, startDate: a.start_date, time: a.session_time, minutes: a.session_minutes, count: remaining, district: a.district, patientId: a.patient_id, excludeAssignmentId: id });
+      if (!plan) throw conflict('Нет свободных слотов в расписании специалиста');
+      const slots = plan.dates;
       let seq = maxSeq.m;
       for (const d of slots) {
         seq += 1;

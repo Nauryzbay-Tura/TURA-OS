@@ -28,6 +28,8 @@ export interface Candidate {
   maxActiveCourses: number;
   treatedPatientIds: string[];
   hasScheduleConflict: boolean;
+  /** days the first session would shift from the requested start because of the specialist's calendar */
+  startShiftDays?: number;
 }
 
 export interface MatchResult {
@@ -56,13 +58,14 @@ export function scoreCandidate(req: AssignmentReq, c: Candidate, weights: MatchW
   if (c.maxRiskLevel < req.riskLevel) blockers.push(`Допуск по риску ${c.maxRiskLevel} < требуемого ${req.riskLevel}`);
   if (req.complexity >= 3 && LEVEL_RANK[c.level] < LEVEL_RANK.advanced) blockers.push('Сложный случай требует уровня TURA Advanced или выше');
   if (c.activeCourses >= c.maxActiveCourses) blockers.push('Нет свободной мощности');
-  if (c.hasScheduleConflict) blockers.push('Конфликт расписания');
+  if (c.hasScheduleConflict) blockers.push('Нет свободных слотов в расписании на весь курс');
 
   // Competence: required are a gate; beyond that, level adds depth.
   const competence = Math.min(1, 0.6 + 0.1 * LEVEL_RANK[c.level]);
   const quality = Math.max(0, Math.min(1, c.qualityScore));
   const geography = !req.district ? 0.5 : c.districts.includes(req.district) ? 1 : 0.2;
-  const availability = c.maxActiveCourses > 0 ? Math.max(0, 1 - c.activeCourses / c.maxActiveCourses) : 0;
+  const shift = c.startShiftDays ?? 0;
+  const availability = (c.maxActiveCourses > 0 ? Math.max(0, 1 - c.activeCourses / c.maxActiveCourses) : 0) * Math.max(0, 1 - shift / 7);
   const continuity = c.treatedPatientIds.includes(req.patientId) ? 1 : 0;
   const langOk = c.languages.includes(req.language);
 
@@ -71,7 +74,7 @@ export function scoreCandidate(req: AssignmentReq, c: Candidate, weights: MatchW
     competence: comp(competence, w.competence, `уровень ${c.level}; обязательные компетенции ${missing.length ? 'не все' : 'подтверждены'}`),
     quality: comp(quality, w.quality, `индекс качества ${quality.toFixed(2)}`),
     geography: comp(geography, w.geography, req.district ? (geography === 1 ? `работает в районе ${req.district}` : `район ${req.district} не в списке`) : 'район не указан'),
-    availability: comp(availability, w.availability, `загрузка ${c.activeCourses}/${c.maxActiveCourses}`),
+    availability: comp(availability, w.availability, `загрузка ${c.activeCourses}/${c.maxActiveCourses}${shift ? `; старт сдвинется на ${shift} дн.` : ''}`),
     continuity: comp(continuity, w.continuity, continuity ? 'уже вёл этого пациента' : 'новый для пациента'),
   };
   let score = Object.values(components).reduce((a, x) => a + x.points, 0);

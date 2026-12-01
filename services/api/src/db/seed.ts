@@ -79,6 +79,7 @@ export async function createUser(db: Db, orgId: string, email: string, name: str
 export async function createSpecialist(db: Db, userId: string, branchId: string, o: { profession: string; level: string; maxRisk: number; districts: string[]; comps: string[]; quality: number; verifier: string; maxActive?: number }) {
   const s = await one(db, `insert into specialists(user_id, branch_id, profession, tura_level, max_risk_level, districts, quality_score, max_active_courses) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
     [userId, branchId, o.profession, o.level, o.maxRisk, o.districts, o.quality, o.maxActive ?? 4]);
+  for (let wd = 1; wd <= 6; wd++) await q(db, `insert into specialist_working_hours(specialist_id, weekday, start_time, end_time) values ($1,$2,'08:00','20:00')`, [s.id, wd]);
   for (const c of o.comps) await q(db, `insert into specialist_competencies(specialist_id, competency_code, verified_by, verified_at) values ($1,$2,$3, now())`, [s.id, c, o.verifier]);
   return s;
 }

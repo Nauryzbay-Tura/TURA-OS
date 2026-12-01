@@ -6,3 +6,5 @@ dist
 *.log
 coverage
 .pgdata
+storage
+backups
