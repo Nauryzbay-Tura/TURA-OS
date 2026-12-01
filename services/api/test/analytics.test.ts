@@ -135,6 +135,20 @@ describe('CAC, LTV, конверсии (M-10…M-15)', () => {
   });
 });
 
+describe('Drill-down и стол владельца', () => {
+  it('drill-down суммируется в агрегат', async () => {
+    const rows = expectOk(await fin.get(`/analytics/drill?metric=earned&${Q}`));
+    expect(rows.reduce((s: number, r: any) => s + r.amount_minor, 0)).toBe(K(240000)); // equals M-01 (no consultations in this book)
+  });
+  it('стол владельца: проблемы ранжированы, решения перечислены', async () => {
+    const d = expectOk(await owner.get('/admin/owner-desk'));
+    expect(d.problems.length).toBeGreaterThan(0);
+    for (let i = 1; i < d.problems.length; i++) expect(d.problems[i - 1].score).toBeGreaterThanOrEqual(d.problems[i].score);
+    expect(d.decisions.some((x: any) => x.kind === 'period_close')).toBe(true);
+    expect((await i1.get('/admin/owner-desk')).status).toBe(403);
+  });
+});
+
 describe('Прогноз, план-факт, ЦФО, периоды, вознаграждение', () => {
   it('прогноз cash flow перечисляет допущения и учитывает предстоящие выплаты', async () => {
     const f = expectOk(await fin.get('/analytics/cashflow-forecast?weeks=6'));

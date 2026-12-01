@@ -19,7 +19,7 @@ import { financeRoutes } from './modules/finance.js';
 import { familyRoutes } from './modules/family.js';
 import { adminRoutes } from './modules/admin.js';
 import { connectRoutes } from './modules/connect.js';
-import { analyticsRoutes } from './modules/analytics.js';
+import { analyticsRoutes, analyticsExtraRoutes } from './modules/analytics.js';
 import { dispatchRoutes } from './modules/dispatch/routes.js';
 import { specialistRoutes } from './modules/specialists.js';
 import { documentRoutes } from './modules/documents.js';
@@ -94,6 +94,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   await app.register(adminRoutes, { prefix: '/api/v1' });
   await app.register(connectRoutes, { prefix: '/api/v1' });
   await app.register(analyticsRoutes, { prefix: '/api/v1' });
+  await app.register(analyticsExtraRoutes, { prefix: '/api/v1' });
   await app.register(dispatchRoutes, { prefix: '/api/v1' });
   await app.register(specialistRoutes, { prefix: '/api/v1' });
   await app.register(documentRoutes, { prefix: '/api/v1' });

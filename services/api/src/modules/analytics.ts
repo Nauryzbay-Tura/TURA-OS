@@ -371,3 +371,71 @@ export async function analyticsRoutes(app: FastifyInstance) {
   });
   app.get('/analytics/profit-centers', async (req) => { const { c, f } = F(req); return profitCenterPnL(db, c.orgId, f.from, f.to); });
 }
+
+// ── Drill-down to permitted primary records (owner/finance) ──
+export async function drill(db: Db, org: string, f: Filters, metric: string) {
+  const p = new P();
+  switch (metric) {
+    case 'earned':
+      return q(db, `select s.service_date as date, pt.full_name as patient, u.full_name as specialist, sv.name as product, s.earned_minor as amount_minor, s.cost_minor
+                      from v_session_facts s join patients pt on pt.id=s.patient_id join specialists sp on sp.id=s.specialist_id join users u on u.id=sp.user_id join services sv on sv.id=s.service_id
+                     where ${where(p, org, f, 's', 'service_date', { specialist: true, service: true, source: true })} and s.status='completed' order by s.service_date desc limit 500`, p.vals);
+    case 'cash':
+      return q(db, `select c.cash_date as date, pt.full_name as patient, c.kind, c.amount_minor from v_cash_facts c join patients pt on pt.id=c.patient_id
+                     where ${where(p, org, f, 'c', 'cash_date', { service: true, source: true })} order by c.cash_date desc limit 500`, p.vals);
+    case 'receivable':
+      return q(db, `select pt.full_name as patient, sv.name as product, v.status, v.due_minor, v.delivered_minor, v.paid_minor, greatest(v.delivered_minor - v.paid_minor, 0) as amount_minor
+                      from v_course_balance v join patients pt on pt.id=v.patient_id join services sv on sv.id=v.service_id
+                     where v.organization_id=${p.add(org)} and v.delivered_minor > v.paid_minor ${f.branchId ? `and v.branch_id=${p.add(f.branchId)}` : ''} order by amount_minor desc limit 500`, p.vals);
+    case 'prepayments':
+      return q(db, `select pt.full_name as patient, sv.name as product, v.status, v.paid_minor, v.delivered_minor, greatest(v.paid_minor - v.delivered_minor, 0) as amount_minor
+                      from v_course_balance v join patients pt on pt.id=v.patient_id join services sv on sv.id=v.service_id
+                     where v.organization_id=${p.add(org)} and v.paid_minor > v.delivered_minor ${f.branchId ? `and v.branch_id=${p.add(f.branchId)}` : ''} order by amount_minor desc limit 500`, p.vals);
+    case 'opex':
+      return q(db, `select e.incurred_on as date, e.category, e.description, e.amount_minor from expenses e where e.organization_id=${p.add(org)}
+                     and e.incurred_on between ${p.add(f.from)}::date and ${p.add(f.to)}::date order by e.incurred_on desc limit 500`, p.vals);
+    case 'new_paying':
+      return q(db, `select fp.first_paid_on as date, pt.full_name as patient, coalesce(ls.name,'—') as source from v_patient_first_payment fp join patients pt on pt.id=fp.patient_id
+                      join v_patient_source vs on vs.patient_id=fp.patient_id left join lead_sources ls on ls.id=vs.source_id
+                     where fp.organization_id=${p.add(org)} and fp.first_paid_on between ${p.add(f.from)}::date and ${p.add(f.to)}::date order by fp.first_paid_on desc limit 500`, p.vals);
+    default: return [];
+  }
+}
+
+export async function ownerDesk(db: Db, org: string) {
+  const one1 = async (sql: string) => (await one(db, sql, [org])).n as number;
+  const problems = [
+    { key: 'incidents_open', label: 'Открытые клинические инциденты', n: await one1(`select count(*)::int n from incidents i join patients p on p.id=i.patient_id where p.organization_id=$1 and i.status='open'`), weight: 5, link: '/quality' },
+    { key: 'reports_overdue', label: 'Занятия без отчёта более 24 ч', n: await one1(`select count(*)::int n from therapy_sessions ts join courses co on co.id=ts.course_id where co.organization_id=$1 and ts.status='scheduled' and ts.scheduled_end < now() - interval '24 hours'`), weight: 4, link: '/quality' },
+    { key: 'payments_pending', label: 'Несверенные платежи', n: await one1(`select count(*)::int n from payments p join invoices i on i.id=p.invoice_id where i.organization_id=$1 and p.status='pending'`), weight: 3, link: '/finance' },
+    { key: 'receivable_delivered', label: 'Курсы с долгом за оказанные занятия', n: await one1(`select count(*)::int n from v_course_balance where organization_id=$1 and delivered_minor > paid_minor`), weight: 3, link: '/finance' },
+    { key: 'assignments_waiting', label: 'Назначения без специалиста', n: await one1(`select count(*)::int n from assignments a join courses co on co.id=a.course_id where co.organization_id=$1 and a.status in ('created','clinically_reviewed','offered','replacement_needed')`), weight: 3, link: '/marketplace' },
+    { key: 'tasks_overdue', label: 'Просроченные задачи', n: await one1(`select count(*)::int n from tasks where organization_id=$1 and done_at is null and due_at < now()`), weight: 2, link: '/retention' },
+    { key: 'supervision_open', label: 'Открытые запросы супервизии', n: await one1(`select count(*)::int n from supervision_requests where organization_id=$1 and status='open'`), weight: 2, link: '/quality' },
+    { key: 'complaints', label: 'Низкие оценки семей (≤2)', n: await one1(`select count(*)::int n from patient_feedback f join patients p on p.id=f.patient_id where p.organization_id=$1 and f.rating <= 2 and f.created_at > now() - interval '30 days'`), weight: 3, link: '/quality' },
+  ].map((x) => ({ ...x, score: x.n * x.weight })).filter((x) => x.n > 0).sort((a, b) => b.score - a.score);
+  const decisions = [
+    ...(await q(db, `select 'legal_approval' kind, 'Юридическое подтверждение коммерческого договора: ' || p.name as label, a.id from partner_agreements a join partners p on p.id=a.partner_id
+                     where p.organization_id=$1 and a.commercial and a.legal_approved_at is null and a.status='draft'`, [org])),
+    ...(await q(db, `select 'unit_result' kind, 'Утвердить результат подразделения ' || pc.name || ' за ' || to_char(u.period,'YYYY-MM') as label, u.id from unit_period_results u join profit_centers pc on pc.id=u.profit_center_id
+                     where pc.organization_id=$1 and u.status='draft'`, [org])),
+    ...(await q(db, `select 'period_close' kind, 'Закрыть финансовый период ' || to_char(m,'YYYY-MM') as label, to_char(m,'YYYY-MM') as id
+                       from generate_series(date_trunc('month', now() - interval '3 months'), date_trunc('month', now() - interval '1 month'), interval '1 month') m
+                      where not exists (select 1 from financial_periods fp where fp.organization_id=$1 and fp.period=m::date and fp.status='closed')`, [org])),
+  ];
+  return { problems, decisions };
+}
+
+export async function analyticsExtraRoutes(app: FastifyInstance) {
+  const db = getPool();
+  app.get('/analytics/drill', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.read');
+    const f = resolveFilters(c, parse(FiltersSchema, req.query));
+    const { metric } = parse(z.object({ metric: z.enum(['earned', 'cash', 'receivable', 'prepayments', 'opex', 'new_paying']) }), { metric: (req.query as any).metric });
+    return drill(db, c.orgId, f, metric);
+  });
+  app.get('/admin/owner-desk', async (req) => {
+    const c = auth(req); requirePerm(c, 'dashboard.read');
+    return ownerDesk(db, c.orgId);
+  });
+}
