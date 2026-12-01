@@ -29,4 +29,20 @@ export const dt = (s?: string | null) => (s ? new Date(s).toLocaleString('ru-RU'
 export const d = (s?: string | null) => (s ? new Date(s).toLocaleDateString('ru-RU', { timeZone: 'Asia/Almaty' }) : '—');
 export const errText = (e: unknown) => (e instanceof ApiError ? (e.body?.message ?? e.body?.error ?? e.message) + (e.body?.details?.duplicateLeadId ? ' (дубль)' : '') : String(e));
 
-export interface Me { id: string; name: string; roles: { code: string; name: string }[]; permissions: string[]; specialistId: string | null; partnerId: string | null }
+export interface Me { id: string; name: string; roles: { code: string; name: string }[]; permissions: string[]; specialistId: string | null; partnerId: string | null;
+  mfaEnabled: boolean; mfaSetupRequired: boolean; mustChangePassword: boolean; locale: string }
+
+/** Authenticated file download (PDF/DOCX). */
+export async function download(url: string, filename?: string) {
+  const res = await fetch('/api/v1' + url, { credentials: 'same-origin' });
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  const blob = await res.blob();
+  const name = filename ?? /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'tura-document';
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+export const can = (me: Me, ...p: string[]) => p.some((x) => me.permissions.includes(x));
+export const ym = (d = new Date()) => d.toISOString().slice(0, 7);
+export const iso = (d: Date) => d.toISOString().slice(0, 10);
+export const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export const time = (s?: string | null) => (s ? new Date(s).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Almaty', hour: '2-digit', minute: '2-digit' }) : '—');

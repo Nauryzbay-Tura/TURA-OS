@@ -1,8 +1,10 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState } from 'react';
-import { useRoute } from './hooks';
 import './ui.css';
 import { api, Me, errText } from './api';
+import { useRoute } from './hooks';
+import { Icon, UiProvider } from './ui/kit';
+import { Login, MfaGate, PasswordGate } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { Crm } from './pages/Crm';
 import { Patients, PatientCard } from './pages/Patients';
@@ -12,79 +14,87 @@ import { Pro } from './pages/Pro';
 import { Family } from './pages/Family';
 import { PartnerPortal, Partners } from './pages/Partners';
 import { Settings } from './pages/Settings';
+import { Dispatch } from './pages/Dispatch';
+import { Quality } from './pages/Quality';
+import { Retention } from './pages/Retention';
+import { Units } from './pages/Units';
+import { Account } from './pages/Account';
+import { PublicReferral, PublicRequest } from './pages/Public';
 
-function Login({ onIn }: { onIn: () => void }) {
-  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [err, setErr] = useState('');
-  return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: 'var(--brand)' }}>
-      <form className="card" style={{ width: 360 }} onSubmit={async (e) => { e.preventDefault(); try { await api.post('/auth/login', { email, password: pw }); onIn(); } catch (x) { setErr(errText(x)); } }}>
-        <div style={{ fontWeight: 800, letterSpacing: '.14em', fontSize: 24, color: 'var(--brand)' }}>TURA OS</div>
-        <div className="muted small" style={{ marginBottom: 16 }}>Встань. Иди. Живи.</div>
-        {err && <div className="err">{err}</div>}
-        <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></label>
-        <label>Пароль<input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></label>
-        <button className="primary" style={{ width: '100%' }}>Войти</button>
-        <p className="demo-note" style={{ marginTop: 14 }}>Демо-стенд: только синтетические данные. Учётные записи — в README.</p>
-      </form>
-    </div>
-  );
-}
-
-type NavItem = { to: string; label: string; perm?: string[] };
+type NavItem = { to: string; label: string; icon: string; perm?: string[]; group?: string };
 const NAV: NavItem[] = [
-  { to: '/', label: 'Дашборд', perm: ['dashboard.read'] },
-  { to: '/crm', label: 'CRM · Воронка', perm: ['lead.read'] },
-  { to: '/patients', label: 'Пациенты', perm: ['patient.read', 'clinical.read'] },
-  { to: '/marketplace', label: 'Маркетплейс', perm: ['assignment.manage', 'assignment.confirm', 'session.confirm'] },
-  { to: '/finance', label: 'Финансы', perm: ['finance.read', 'finance.write'] },
-  { to: '/partners', label: 'Партнёры', perm: ['partner.read', 'analytics.marketing'] },
-  { to: '/pro', label: 'TURA Pro', perm: ['marketplace.participate'] },
-  { to: '/family', label: 'TURA Family', perm: ['family.portal'] },
-  { to: '/partner', label: 'Кабинет партнёра', perm: ['partner.portal'] },
-  { to: '/settings', label: 'Настройки', perm: ['settings.manage', 'users.manage'] },
+  { to: '/', label: 'Панель владельца', icon: 'chart', perm: ['dashboard.read'], group: 'Управление' },
+  { to: '/crm', label: 'CRM · воронка', icon: 'list', perm: ['lead.read'] },
+  { to: '/patients', label: 'Пациенты', icon: 'users', perm: ['patient.read', 'clinical.read'] },
+  { to: '/dispatch', label: 'Диспетчеризация', icon: 'calendar', perm: ['assignment.manage', 'assignment.confirm'] },
+  { to: '/marketplace', label: 'Маркетплейс', icon: 'briefcase', perm: ['assignment.manage', 'assignment.confirm'] },
+  { to: '/retention', label: 'Завершение курсов', icon: 'refresh', perm: ['retention.manage'] },
+  { to: '/quality', label: 'Качество', icon: 'shield', perm: ['quality.read'], group: 'Клиника' },
+  { to: '/finance', label: 'Финансы', icon: 'wallet', perm: ['finance.read', 'finance.write'], group: 'Деньги и сеть' },
+  { to: '/units', label: 'Подразделения', icon: 'building', perm: ['finance.read', 'settings.manage'] },
+  { to: '/partners', label: 'Партнёры · Connect', icon: 'link', perm: ['partner.read', 'analytics.marketing'] },
+  { to: '/settings', label: 'Настройки', icon: 'settings', perm: ['settings.manage', 'users.manage'], group: 'Система' },
 ];
+const MOBILE_HOME: [string, string][] = [['marketplace.participate', '/pro'], ['family.portal', '/family'], ['partner.portal', '/partner']];
 
 function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
-  const [route, go] = useRoute();
+  const [route] = useRoute();
   const [menu, setMenu] = useState(false);
   const load = () => api.get<Me>('/auth/me').then(setMe).catch(() => setMe(null));
   useEffect(() => { load(); }, []);
+  const path = location.pathname;
+  if (path.startsWith('/r/')) return <PublicReferral code={decodeURIComponent(path.slice(3))} />;
+  if (path === '/request') return <PublicRequest />;
   if (me === undefined) return null;
   if (me === null) return <Login onIn={load} />;
+  if (me.mfaSetupRequired) return <MfaGate me={me} onDone={load} />;
+  if (me.mustChangePassword) return <PasswordGate onDone={load} />;
   const can = (p?: string[]) => !p || p.some((x) => me.permissions.includes(x));
   const items = NAV.filter((n) => can(n.perm));
-  // Specialists/family/partners land on their own cabinet
-  const home = items[0]?.to ?? '/';
-  const path = route === '/' && !can(NAV[0].perm) ? home : route;
-  const [seg, id] = path.split('/').filter(Boolean);
+  const mobileHome = MOBILE_HOME.find(([p]) => me.permissions.includes(p))?.[1];
+  const r = route === '/' && !can(NAV[0].perm) ? (items[0]?.to ?? mobileHome ?? '/account') : route;
+  const [seg, id, sub] = r.split('/').filter(Boolean);
+  // Mobile-first cabinets have their own shell
+  if (seg === 'pro') return <Pro me={me} tab={id} sub={sub} onLogout={() => setMe(null)} />;
+  if (seg === 'family') return <Family tab={id} sub={sub} onLogout={() => setMe(null)} />;
+  if (seg === 'partner') return <PartnerPortal onLogout={() => setMe(null)} />;
+  if (!items.length && mobileHome && seg !== 'account' && seg !== 'partner') { location.hash = mobileHome; return null; }
   let page;
   switch (seg) {
     case undefined: page = <Dashboard me={me} />; break;
     case 'crm': page = <Crm me={me} openId={id} />; break;
     case 'patients': page = id ? <PatientCard id={id} me={me} /> : <Patients />; break;
+    case 'dispatch': page = <Dispatch me={me} />; break;
     case 'marketplace': page = <Marketplace me={me} openId={id} />; break;
-    case 'finance': page = <Finance />; break;
-    case 'partners': page = <Partners me={me} />; break;
-    case 'pro': page = <Pro me={me} sessionId={id} />; break;
-    case 'family': page = <Family patientId={id} />; break;
-    case 'partner': page = <PartnerPortal />; break;
+    case 'retention': page = <Retention me={me} />; break;
+    case 'quality': page = <Quality />; break;
+    case 'finance': page = <Finance me={me} tab={id} />; break;
+    case 'units': page = <Units me={me} />; break;
+    case 'partners': page = <Partners me={me} openId={id} />; break;
     case 'settings': page = <Settings me={me} />; break;
+    case 'account': page = <Account me={me} reload={load} />; break;
     default: page = <div className="card">Страница не найдена</div>;
   }
+  let lastGroup = '';
   return (
     <div className="shell">
-      <div className="topbar"><button onClick={() => setMenu(!menu)}>☰</button><b style={{ letterSpacing: '.14em' }}>TURA OS</b></div>
-      <nav className={'side' + (menu ? ' open' : '')} onClick={() => setMenu(false)}>
-        <div className="brand">TURA OS</div>
-        <div className="tagline">Встань. Иди. Живи.</div>
-        {items.map((n) => <a key={n.to} href={'#' + n.to} className={(n.to === '/' ? path === '/' : path.startsWith(n.to)) ? 'on' : ''}>{n.label}</a>)}
-        <div className="me">{me.name}<br /><span style={{ opacity: .7 }}>{me.roles.map((r) => r.name).join(', ')}</span><br />
-          <a href="#" onClick={async (e) => { e.preventDefault(); await api.post('/auth/logout'); setMe(null); go('/'); }}>Выйти</a></div>
+      <div className="topbar"><button aria-label="Меню" onClick={() => setMenu(!menu)}><Icon n="menu" /></button><img src="/tura-logo-white.png" alt="TURA" /></div>
+      <nav className={'side' + (menu ? ' open' : '')} onClick={() => setMenu(false)} aria-label="Разделы">
+        <div className="logo"><img src="/tura-logo-white.png" alt="TURA Rehabilitation" /></div>
+        {items.map((n) => {
+          const g = n.group && n.group !== lastGroup ? (lastGroup = n.group, <div key={'g' + n.group} className="group">{n.group}</div>) : null;
+          return [g, <a key={n.to} href={'#' + n.to} className={(n.to === '/' ? r === '/' : r.startsWith(n.to)) ? 'on' : ''}><Icon n={n.icon} />{n.label}</a>];
+        })}
+        {mobileHome && <a href={'#' + mobileHome}><Icon n="user" />Мой кабинет</a>}
+        <div className="me"><b>{me.name}</b><br /><span style={{ opacity: .7 }}>{me.roles.map((x) => x.name).join(', ')}</span>
+          <a href="#/account"><Icon n="key" s={14} />Безопасность и сессии</a>
+          <a href="#" onClick={async (e) => { e.preventDefault(); await api.post('/auth/logout'); setMe(null); }}><Icon n="logout" s={14} />Выйти</a></div>
       </nav>
-      <main className="main">{page}</main>
+      <main className="main" id="main">{page}</main>
     </div>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<UiProvider><App /></UiProvider>);
+export { errText };

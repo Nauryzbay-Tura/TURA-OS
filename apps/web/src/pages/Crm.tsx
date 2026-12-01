@@ -13,7 +13,7 @@ export function Crm({ me, openId }: { me: Me; openId?: string }) {
       <div className="row"><h1>CRM · Воронка</h1><span className="spacer" />
         <input placeholder="Поиск: имя или телефон" value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 240 }} />
         {canWrite && <button className="primary" onClick={() => setCreating(true)}>+ Заявка</button>}</div>
-      {error && <div className="err">{error}</div>}
+      {error && <div className="alert err" role="alert">{error}</div>}
       <div className="kanban">
         {(stages ?? []).map((s: any) => {
           const items = (leads ?? []).filter((l: any) => l.stage_code === s.code);
@@ -43,8 +43,8 @@ function NewLead({ onClose, onDone }: { onClose: () => void; onDone: (id: string
     catch (e: any) { if (e.status === 409) setDup(e.body.details); else setErr(errText(e)); }
   };
   return (<><div className="scrim" onClick={onClose} /><div className="drawer"><h2>Новая заявка</h2>
-    {err && <div className="err">{err}</div>}
-    {dup && <div className="err">Найдена заявка с тем же телефоном: <a href={`#/crm/${dup.duplicateLeadId}`}>{dup.contactName}</a>. <button onClick={() => submit(true)}>Всё равно создать</button></div>}
+    {err && <div className="alert err" role="alert">{err}</div>}
+    {dup && <div className="alert err" role="alert">Найдена заявка с тем же телефоном: <a href={`#/crm/${dup.duplicateLeadId}`}>{dup.contactName}</a>. <button onClick={() => submit(true)}>Всё равно создать</button></div>}
     <label>Контактное лицо<input value={f.contactName} onChange={(e) => setF({ ...f, contactName: e.target.value })} /></label>
     <label>Телефон<input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="+7 7__ ___ __ __" /></label>
     <label>Район<input value={f.district} onChange={(e) => setF({ ...f, district: e.target.value })} /></label>
@@ -63,13 +63,13 @@ function LeadDrawer({ id, stages, me, onClose }: { id: string; stages: any[]; me
   const act = async (fn: () => Promise<any>, ok: string) => { setErr(''); try { await fn(); setMsg(ok); reload(); } catch (e) { setErr(errText(e)); } };
   const canWrite = me.permissions.includes('lead.write');
   return (<><div className="scrim" onClick={onClose} /><div className="drawer">
-    {error && <div className="err">{error}</div>}
+    {error && <div className="alert err" role="alert">{error}</div>}
     {!l ? <p className="muted">Загрузка…</p> : <>
       <div className="row"><h2 style={{ margin: 0 }}>{l.contact_name}</h2><span className="spacer" /><button onClick={onClose}>✕</button></div>
       <p className="muted">{l.phone ?? 'без телефона'} · {l.district ?? 'район не указан'} · создана {dt(l.created_at)}</p>
       {l.referral && <p><span className="badge info">Направление: {l.referral.partner_name} ({l.referral.channel})</span></p>}
       {Object.keys(l.utm ?? {}).length > 0 && <p className="small muted">UTM: {Object.entries(l.utm).map(([k, v]) => `${k}=${v}`).join(', ')}</p>}
-      {msg && <div className="okmsg">{msg}</div>}{err && <div className="err">{err}</div>}
+      {msg && <div className="alert ok">{msg}</div>}{err && <div className="alert err" role="alert">{err}</div>}
       <label>Этап<select value={l.stage_code} disabled={!canWrite} onChange={(e) => e.target.value !== 'lost' && act(() => api.patch(`/crm/leads/${id}/stage`, { to: e.target.value }), 'Этап обновлён')}>
         {stages.map((s: any) => <option key={s.code} value={s.code}>{s.name}</option>)}</select></label>
       {canWrite && <div className="row"><input placeholder="Причина отказа" value={lost} onChange={(e) => setLost(e.target.value)} style={{ flex: 1 }} /><button className="danger" disabled={!lost} onClick={() => act(() => api.patch(`/crm/leads/${id}/stage`, { to: 'lost', lostReason: lost }), 'Отмечен отказ')}>Отказ</button></div>}

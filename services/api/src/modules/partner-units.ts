@@ -96,7 +96,7 @@ export async function partnerUnitRoutes(app: FastifyInstance) {
     const { period } = parse(z.object({ period: z.string().regex(/^\d{4}-\d{2}$/) }), req.query);
     if (!(await one(db, `select 1 from profit_centers where id=$1 and organization_id=$2`, [pcId, c.orgId]))) throw hidden('unit');
     const saved = await one(db, `select * from unit_period_results where profit_center_id=$1 and period=($2 || '-01')::date`, [pcId, period]);
-    return saved ? { ...saved.snapshot, status: saved.status, approvedAt: saved.approved_at } : { ...(await computeUnitResult(db, c.orgId, pcId, period)), status: 'preview' };
+    return saved ? { ...saved.snapshot, id: saved.id, status: saved.status, approvedAt: saved.approved_at } : { ...(await computeUnitResult(db, c.orgId, pcId, period)), status: 'preview' };
   });
 
   // Financial closing of a unit period: snapshot → approval by owner. Requires the org-level period to be closed.

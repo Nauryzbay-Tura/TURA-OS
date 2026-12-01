@@ -59,7 +59,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
            where a.course_id=c.id and a.status in ('assigned','active','completed') order by a.created_at desc limit 1) as specialist_name
       from courses c join services s on s.id=c.service_id where c.patient_id=$1 order by c.created_at`, [id]);
     const consents = await q(db, `select * from consents where patient_id=$1 order by granted_at`, [id]);
-    const lead = await one(db, `select l.id, l.stage_code, s.name as source_name, pa.name as partner_name
+    const lead = await one(db, `select l.id, l.stage_code, s.name as source_name, pa.name as partner_name, l.partner_id
                                   from leads l left join lead_sources s on s.id=l.source_id left join partners pa on pa.id=l.partner_id
                                  where l.patient_id=$1 order by l.created_at limit 1`, [id]);
     const invoices = c.perms.has('finance.read') || c.perms.has('finance.write') || c.perms.has('course.read')

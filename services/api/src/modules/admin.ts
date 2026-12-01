@@ -115,7 +115,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.get('/admin/users', async (req) => {
     const c = auth(req); requirePerm(c, 'users.manage');
-    return q(db, `select u.id, u.full_name, u.email, u.is_active,
+    return q(db, `select u.id, u.full_name, u.email, u.is_active, u.mfa_enabled,
                          coalesce(json_agg(json_build_object('role', ur.role_code, 'branch', ur.branch_id, 'validUntil', ur.valid_until)) filter (where ur.id is not null), '[]') as roles
                     from users u left join user_roles ur on ur.user_id=u.id and ur.revoked_at is null
                    where u.organization_id=$1 group by u.id order by u.full_name`, [c.orgId]);
