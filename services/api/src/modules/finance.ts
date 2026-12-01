@@ -6,6 +6,14 @@ import { requirePerm, assertPatientAccess } from '../core/rbac.js';
 import { audit } from '../core/audit.js';
 import { hidden, conflict, badRequest } from '../core/errors.js';
 import { moveLead } from './crm.js';
+import { idempotent } from '../core/guards.js';
+
+/** Net confirmed money on an invoice: confirmed payments minus refunds. */
+export const NET_PAID = (inv: string) => `(coalesce((select sum(p.amount_minor) from payments p where p.invoice_id=${inv}.id and p.status='confirmed'),0)
+  - coalesce((select sum(r.amount_minor) from refunds r join payments p on p.id=r.payment_id where p.invoice_id=${inv}.id),0))::bigint`;
+/** A-12: exact per-session share of a course price — the remainder tiyns go to the first sessions, so the shares sum to the price. */
+export const SESSION_EARNED = (ts: string, co: string) =>
+  `(((${co}.price_minor - ${co}.discount_minor) / ${co}.sessions_planned) + case when ${ts}.seq <= ((${co}.price_minor - ${co}.discount_minor) % ${co}.sessions_planned) then 1 else 0 end)`;
 
 const Period = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 const period = (p: z.infer<typeof Period>) => [p.from ?? '2000-01-01', p.to ?? '2100-01-01'];
@@ -22,10 +30,10 @@ export async function financeSummary(db: Db, orgId: string, from: string, to: st
     with inv as (select coalesce(sum(amount_minor),0)::bigint v from invoices where organization_id=$1 and status <> 'cancelled' and issued_at::date between $2 and $3),
     cash as (select coalesce(sum(p.amount_minor),0)::bigint v from payments p join invoices i on i.id=p.invoice_id
               where i.organization_id=$1 and p.status='confirmed' and p.paid_at::date between $2 and $3),
-    refunds as (select coalesce(sum(r.amount_minor),0)::bigint v from refunds r join payments p on p.id=r.payment_id join invoices i on i.id=p.invoice_id
+    refunds_total as (select coalesce(sum(r.amount_minor),0)::bigint v from refunds r join payments p on p.id=r.payment_id join invoices i on i.id=p.invoice_id
               where i.organization_id=$1 and r.created_at::date between $2 and $3),
     earned_sessions as (
-      select coalesce(sum( ((co.price_minor - co.discount_minor) * 2 + co.sessions_planned) / (2 * co.sessions_planned) ),0)::bigint v
+      select coalesce(sum(${SESSION_EARNED('ts', 'co')}),0)::bigint v
         from therapy_sessions ts join courses co on co.id=ts.course_id
        where co.organization_id=$1 and ts.status='completed' and ts.scheduled_start::date between $2 and $3),
     earned_consults as (select coalesce(sum(co.price_minor),0)::bigint v from consultations co join leads l on l.id=co.lead_id
@@ -33,10 +41,10 @@ export async function financeSummary(db: Db, orgId: string, from: string, to: st
     direct_cost as (select coalesce(sum(a.amount_minor),0)::bigint v from accruals a join therapy_sessions ts on ts.id=a.session_id join courses co on co.id=ts.course_id
        where co.organization_id=$1 and a.status <> 'reversed' and ts.scheduled_start::date between $2 and $3),
     opex as (select coalesce(sum(amount_minor),0)::bigint v from expenses where organization_id=$1 and incurred_on between $2 and $3),
-    receivable as (select coalesce(sum(i.amount_minor - coalesce((select sum(p.amount_minor) from payments p where p.invoice_id=i.id and p.status='confirmed'),0)),0)::bigint v
+    receivable as (select coalesce(sum(greatest(coalesce(i.adjusted_amount_minor, i.amount_minor) - ${NET_PAID('i')}, 0)),0)::bigint v
        from invoices i where i.organization_id=$1 and i.status <> 'cancelled')
-    select inv.v invoiced, cash.v cash_in, refunds.v refunds, earned_sessions.v + earned_consults.v earned, direct_cost.v direct_cost, opex.v opex, receivable.v receivable
-      from inv, cash, refunds, earned_sessions, earned_consults, direct_cost, opex, receivable`, [orgId, from, to]);
+    select inv.v invoiced, cash.v cash_in, refunds_total.v refunds, earned_sessions.v + earned_consults.v earned, direct_cost.v direct_cost, opex.v opex, receivable.v receivable
+      from inv, cash, refunds_total, earned_sessions, earned_consults, direct_cost, opex, receivable`, [orgId, from, to]);
   const grossMargin = r.earned - r.direct_cost;
   return {
     period: { from, to }, invoicedMinor: r.invoiced, cashInMinor: r.cash_in - r.refunds, refundsMinor: r.refunds, earnedRevenueMinor: r.earned,
@@ -46,9 +54,8 @@ export async function financeSummary(db: Db, orgId: string, from: string, to: st
 }
 
 export async function recomputeInvoiceStatus(db: Db, invoiceId: string) {
-  const r = await one(db, `select i.amount_minor, coalesce((select sum(amount_minor) from payments where invoice_id=i.id and status='confirmed'),0)::bigint paid
-                             from invoices i where id=$1`, [invoiceId]);
-  const status = r.paid <= 0 ? 'issued' : r.paid >= r.amount_minor ? 'paid' : 'partially_paid';
+  const r = await one(db, `select coalesce(i.adjusted_amount_minor, i.amount_minor) as due, ${NET_PAID('i')} as paid from invoices i where id=$1`, [invoiceId]);
+  const status = r.paid <= 0 && r.due > 0 ? 'issued' : r.paid >= r.due ? 'paid' : 'partially_paid';
   await q(db, `update invoices set status=$2 where id=$1 and status <> 'cancelled'`, [invoiceId, status]);
   return status;
 }
@@ -60,16 +67,25 @@ export async function financeRoutes(app: FastifyInstance) {
   app.post('/invoices/:id/payments', async (req, reply) => {
     const c = auth(req); requirePerm(c, 'finance.write');
     const { id } = req.params as { id: string };
-    const inv = await one(db, `select * from invoices where id=$1 and organization_id=$2`, [id, c.orgId]);
-    if (!inv) throw hidden('invoice');
-    await assertPatientAccess(db, c, inv.patient_id, 'identity');
     const b = parse(z.object({ amountMinor: z.number().int().positive(), method: z.enum(['kaspi_transfer', 'kaspi_pay', 'kaspi_red', 'cash', 'bank_transfer', 'card', 'other']), externalRef: z.string().max(100).optional(), paidAt: z.string().datetime().optional() }), req.body);
-    const paid = await one(db, `select coalesce(sum(amount_minor),0)::bigint v from payments where invoice_id=$1 and status in ('pending','confirmed')`, [id]);
-    if (paid.v + b.amountMinor > inv.amount_minor) throw badRequest('Сумма превышает остаток по счёту');
-    const p = await one(db, `insert into payments(invoice_id, amount_minor, method, external_ref, paid_at, registered_by) values ($1,$2,$3,$4,coalesce($5::timestamptz, now()),$6) returning *`,
-      [id, b.amountMinor, b.method, b.externalRef ?? null, b.paidAt ?? null, c.userId]);
-    await audit(db, c, 'payment.register', 'payment', p.id, { details: { amount: b.amountMinor, method: b.method } });
-    reply.status(201); return p;
+    return idempotent(req, reply, c, () => tx(async (t) => {
+      // A-06: lock the invoice so concurrent registrations cannot exceed the balance.
+      const inv = await one(t, `select * from invoices where id=$1 and organization_id=$2 for update`, [id, c.orgId]);
+      if (!inv) throw hidden('invoice');
+      await assertPatientAccess(t, c, inv.patient_id, 'identity');
+      if (inv.status === 'cancelled') throw conflict('invoice cancelled');
+      const due = inv.adjusted_amount_minor ?? inv.amount_minor;
+      const paid = await one(t, `select coalesce(sum(amount_minor),0)::bigint v from payments where invoice_id=$1 and status in ('pending','confirmed')`, [id]);
+      if (paid.v + b.amountMinor > due) throw badRequest('Сумма превышает остаток по счёту');
+      if (b.externalRef) {
+        const dup = await one(t, `select 1 from payments p join invoices i on i.id=p.invoice_id where i.organization_id=$1 and p.method=$2 and p.external_ref=$3 and p.status <> 'rejected'`, [c.orgId, b.method, b.externalRef]);
+        if (dup) throw conflict('Платёж с таким номером операции уже зарегистрирован');
+      }
+      const p = await one(t, `insert into payments(invoice_id, amount_minor, method, external_ref, paid_at, registered_by) values ($1,$2,$3,$4,coalesce($5::timestamptz, now()),$6) returning *`,
+        [id, b.amountMinor, b.method, b.externalRef ?? null, b.paidAt ?? null, c.userId]);
+      await audit(t, c, 'payment.register', 'payment', p.id, { details: { amount: b.amountMinor, method: b.method } });
+      return p;
+    }));
   });
 
   // Reconciliation: finance confirms against the bank/Kaspi statement. Four-eyes: registrar ≠ confirmer (unless owner).
@@ -106,12 +122,16 @@ export async function financeRoutes(app: FastifyInstance) {
     const c = auth(req); requirePerm(c, 'finance.confirm');
     const { id } = req.params as { id: string };
     const b = parse(z.object({ amountMinor: z.number().int().positive(), reason: z.string().min(3) }), req.body);
-    const p = await one(db, `select p.*, i.organization_id from payments p join invoices i on i.id=p.invoice_id where p.id=$1`, [id]);
-    if (!p || p.organization_id !== c.orgId) throw hidden('payment');
-    const already = await one(db, `select coalesce(sum(amount_minor),0)::bigint v from refunds where payment_id=$1`, [id]);
-    if (p.status !== 'confirmed' || already.v + b.amountMinor > p.amount_minor) throw badRequest('Возврат больше суммы платежа');
-    const r = await one(db, `insert into refunds(payment_id, amount_minor, reason, approved_by) values ($1,$2,$3,$4) returning *`, [id, b.amountMinor, b.reason, c.userId]);
-    await audit(db, c, 'refund.create', 'refund', r.id);
+    const r = await tx(async (t) => {
+      const p = await one(t, `select p.*, i.organization_id from payments p join invoices i on i.id=p.invoice_id where p.id=$1 for update of p`, [id]);
+      if (!p || p.organization_id !== c.orgId) throw hidden('payment');
+      const already = await one(t, `select coalesce(sum(amount_minor),0)::bigint v from refunds where payment_id=$1`, [id]);
+      if (p.status !== 'confirmed' || already.v + b.amountMinor > p.amount_minor) throw badRequest('Возврат больше суммы платежа');
+      const r = await one(t, `insert into refunds(payment_id, amount_minor, reason, approved_by) values ($1,$2,$3,$4) returning *`, [id, b.amountMinor, b.reason, c.userId]);
+      await recomputeInvoiceStatus(t, p.invoice_id);
+      await audit(t, c, 'refund.create', 'refund', r.id, { details: { amount: b.amountMinor } });
+      return r;
+    });
     reply.status(201); return r;
   });
 
@@ -187,18 +207,19 @@ export async function financeRoutes(app: FastifyInstance) {
   app.post('/finance/payouts', async (req, reply) => {
     const c = auth(req); requirePerm(c, 'payout.manage');
     const b = parse(z.object({ specialistId: z.string().uuid(), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.body);
-    const r = await tx(async (t) => {
+    return idempotent(req, reply, c, () => tx(async (t) => {
+      // A-16: period is the SERVICE date (session start in Astana time), not the accrual row creation time.
       const rows = await q(t, `select a.id, a.amount_minor from accruals a join specialists sp on sp.id=a.specialist_id join users u on u.id=sp.user_id
+                                 left join therapy_sessions ts on ts.id=a.session_id
                                  where a.specialist_id=$1 and u.organization_id=$2 and a.status in ('accrued','approved') and a.payout_id is null
-                                   and a.created_at::date between $3 and $4 for update of a`, [b.specialistId, c.orgId, b.from, b.to]);
+                                   and (coalesce(ts.scheduled_start, a.created_at) at time zone 'Asia/Almaty')::date between $3 and $4 for update of a`, [b.specialistId, c.orgId, b.from, b.to]);
       if (!rows.length) throw conflict('Нет начислений к выплате за период');
       const total = rows.reduce((s, x) => s + x.amount_minor, 0);
       const p = await one(t, `insert into payouts(specialist_id, amount_minor, period_from, period_to, created_by) values ($1,$2,$3,$4,$5) returning *`, [b.specialistId, total, b.from, b.to, c.userId]);
       await q(t, `update accruals set payout_id=$1, status='approved' where id = any($2::uuid[])`, [p.id, rows.map((x) => x.id)]);
       await audit(t, c, 'payout.create', 'payout', p.id, { details: { total, accruals: rows.length } });
       return p;
-    });
-    reply.status(201); return r;
+    }));
   });
 
   app.post('/finance/payouts/:id/mark-paid', async (req) => {

@@ -61,6 +61,7 @@ export async function connectRoutes(app: FastifyInstance) {
     const srcCode = (await one(db, `select model from partners where id=$1`, [partner.id])).model === 'marketing' ? 'marketing_partner' : 'medical_referral';
     try {
       const lead = await tx((t) => createLead(t, null, partner.organization_id, { contactName: b.contactName, phone: b.phone, partnerCode: b.code, sourceCode: srcCode, utm: { ...(b.utm ?? {}), channel: b.utm?.channel ?? 'link' } }, branch.id));
+      await audit(db, null, 'referral.public', 'lead', lead.id, { orgId: partner.organization_id, details: { partner: partner.id } });
       if (partner.manager_id) await notify(db, partner.manager_id, 'referral', 'Новое направление от партнёра', b.contactName);
       reply.status(201); return { ok: true, message: 'Спасибо! Координатор TURA свяжется с вами.', leadId: lead.id };
     } catch (e: any) {

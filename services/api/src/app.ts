@@ -60,6 +60,12 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     if (err instanceof ZodError) return reply.status(400).send({ error: 'validation', details: err.issues });
     const anyErr = err as any;
     if (anyErr.code === '23505') return reply.status(409).send({ error: 'conflict', message: 'duplicate', constraint: anyErr.constraint });
+    // A-04: malformed ids must not produce 500 (and must not reveal anything) → 404
+    if (anyErr.code === '22P02') return reply.status(404).send({ error: 'not_found' });
+    if (anyErr.code === '23503') return reply.status(400).send({ error: 'bad_reference', message: 'referenced record does not exist' });
+    if (anyErr.code === '23514') return reply.status(400).send({ error: 'constraint', message: anyErr.constraint });
+    // A-09: immutability guards raised by DB triggers
+    if (anyErr.code === 'P0001') return reply.status(409).send({ error: 'immutable', message: anyErr.message });
     if (anyErr.statusCode === 429) return reply.status(429).send({ error: 'rate_limited' });
     if (anyErr.statusCode && anyErr.statusCode < 500) return reply.status(anyErr.statusCode).send({ error: 'bad_request', message: anyErr.message });
     app.log.error(err); if (process.env.TURA_DEBUG_ERRORS) console.error(err);

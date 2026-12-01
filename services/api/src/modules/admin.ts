@@ -7,6 +7,7 @@ import { audit } from '../core/audit.js';
 import { hashPassword, revokeAllUserSessions } from '../core/auth.js';
 import { badRequest, hidden } from '../core/errors.js';
 import { financeSummary } from './finance.js';
+import { assertOrgBranch } from '../core/guards.js';
 
 export async function adminRoutes(app: FastifyInstance) {
   const db = getPool();
@@ -122,6 +123,7 @@ export async function adminRoutes(app: FastifyInstance) {
       if (!ROLE_MATRIX[r.role]) throw badRequest(`unknown role ${r.role}`);
       // Only the owner may grant owner/super_admin.
       if (['owner', 'super_admin'].includes(r.role) && !c.roles.includes('owner')) throw badRequest('only owner can grant this role');
+      await assertOrgBranch(db, c, r.branchId);
     }
     const u = await tx(async (t) => {
       const u = await one(t, `insert into users(organization_id, email, full_name, password_hash) values ($1,$2,$3,$4) returning id, email, full_name`, [c.orgId, b.email, b.fullName, await hashPassword(b.password)]);
@@ -147,7 +149,7 @@ export async function adminRoutes(app: FastifyInstance) {
     const c = auth(req); requirePerm(c, 'audit.read');
     const qs = parse(z.object({ patientId: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(1000).default(200) }), req.query);
     return q(db, `select a.*, u.full_name as actor_name from audit_log a left join users u on u.id=a.actor_id
-                   where (u.organization_id=$1 or a.actor_id is null) ${qs.patientId ? 'and a.patient_id=$3' : ''} order by a.id desc limit $2`,
+                   where a.organization_id=$1 ${qs.patientId ? 'and a.patient_id=$3' : ''} order by a.id desc limit $2`,
       qs.patientId ? [c.orgId, qs.limit, qs.patientId] : [c.orgId, qs.limit]);
   });
 

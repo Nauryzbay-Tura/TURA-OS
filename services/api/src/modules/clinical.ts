@@ -8,6 +8,7 @@ import { hidden, conflict, badRequest } from '../core/errors.js';
 import { hashPassword } from '../core/auth.js';
 import { moveLead } from './crm.js';
 import { fmtKzt } from '../core/money.js';
+import { assertOrgUser, nextInvoiceNumber, idempotent } from '../core/guards.js';
 
 // ── Assessment template schema & scoring ──
 type Field = { key: string; label: string; type: 'int' | 'number'; min: number; max: number };
@@ -27,10 +28,6 @@ export function scoreAssessment(schema: TemplateSchema, values: Record<string, u
   return null;
 }
 
-async function nextInvoiceNumber(db: Db, orgId: string) {
-  const r = await one(db, `select count(*)::int + 1 as n from invoices where organization_id=$1`, [orgId]);
-  return `TURA-${new Date().getFullYear()}-${String(r.n).padStart(5, '0')}`;
-}
 
 export async function clinicalRoutes(app: FastifyInstance) {
   const db = getPool();
@@ -99,7 +96,11 @@ export async function clinicalRoutes(app: FastifyInstance) {
     const cs = await one(db, `select * from consents where id=$1 and patient_id=$2 and kind='family_access' and revoked_at is null`, [b.consentId, id]);
     if (!cs) throw badRequest('Нужно действующее согласие family_access');
     const r = await tx(async (t) => {
-      let u = await one(t, `select id from users where lower(email)=lower($1)`, [b.email]);
+      let u = await one(t, `select u.id, u.organization_id,
+          exists(select 1 from user_roles r where r.user_id=u.id and r.revoked_at is null and r.role_code not in ('family_member','patient')) as is_staff
+          from users u where lower(email)=lower($1)`, [b.email]);
+      // A-01: never link an account from another organisation or a staff account as "family".
+      if (u && (u.organization_id !== c.orgId || u.is_staff)) throw conflict('Этот email уже используется другой учётной записью');
       if (!u) {
         u = await one(t, `insert into users(organization_id, email, full_name, password_hash) values ($1,$2,$3,$4) returning id`,
           [c.orgId, b.email, b.fullName, await hashPassword(b.initialPassword)]);
@@ -145,6 +146,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
       comorbidities: z.string().max(2000).optional(), history: z.string().max(8000).optional(), contraindications: z.string().max(2000).optional(),
       riskLevel: z.number().int().min(1).max(3).optional(), redFlags: z.string().max(2000).optional(), responsiblePhysicianId: z.string().uuid().optional(),
     }), req.body);
+    await assertOrgUser(db, c, b.responsiblePhysicianId, 'physician');
     await q(db, `update clinical_profiles set primary_diagnosis=coalesce($2,primary_diagnosis), icd10=coalesce($3,icd10), onset_date=coalesce($4,onset_date),
                  comorbidities=coalesce($5,comorbidities), history=coalesce($6,history), contraindications=coalesce($7,contraindications),
                  risk_level=coalesce($8,risk_level), red_flags=coalesce($9,red_flags), responsible_physician_id=coalesce($10,responsible_physician_id),
@@ -245,7 +247,8 @@ export async function clinicalRoutes(app: FastifyInstance) {
     const co = await one(db, `select co.*, l.organization_id from consultations co join leads l on l.id=co.lead_id where co.id=$1`, [id]);
     if (!co || co.organization_id !== c.orgId) throw hidden('consultation');
     await tx(async (t) => {
-      await q(t, `update consultations set status='done' where id=$1`, [id]);
+      const upd = await q(t, `update consultations set status='done' where id=$1 and status='scheduled' returning id`, [id]);
+      if (!upd.length) throw conflict('Консультация уже завершена или отменена');
       await moveLead(t, c, co.lead_id, 'consultation_done');
       if (co.patient_id && co.price_minor > 0) {
         await q(t, `insert into invoices(organization_id, patient_id, consultation_id, number, amount_minor, created_by) values ($1,$2,$3,$4,$5,$6)`,
@@ -272,7 +275,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
       const re = await one(db, `select 1 from assessments where course_id=$1 and kind='reassessment' and status='signed'`, [b.previousCourseId]);
       if (!re) throw conflict('Повторный курс возможен после подписанной переоценки предыдущего курса');
     }
-    const r = await tx(async (t) => {
+    return idempotent(req, reply, c, () => tx(async (t) => {
       const lead = await one(t, `select id from leads where patient_id=$1 order by created_at limit 1`, [id]);
       const course = await one(t, `insert into courses(organization_id, patient_id, service_id, previous_course_id, lead_id, sessions_planned, price_minor, discount_minor, is_repeat, created_by)
                                    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
@@ -282,8 +285,28 @@ export async function clinicalRoutes(app: FastifyInstance) {
       if (lead) await moveLead(t, c, lead.id, b.previousCourseId ? 'repeat_course' : 'awaiting_payment');
       await audit(t, c, 'course.create', 'course', course.id, { patientId: id, details: { price: fmtKzt(svc.price_minor), discount: b.discountMinor } });
       return { ...course, invoice: inv };
+    }));
+  });
+
+  // A-17: early termination. Future sessions cancelled; invoice adjusted to the value actually delivered (history kept).
+  app.post('/courses/:id/cancel', async (req) => {
+    const c = auth(req); requirePerm(c, 'assignment.confirm', 'clinical.sign');
+    const { id } = req.params as { id: string };
+    const b = parse(z.object({ reason: z.string().min(3).max(1000) }), req.body);
+    return tx(async (t) => {
+      const co = await one(t, `select * from courses where id=$1 and organization_id=$2 for update`, [id, c.orgId]);
+      if (!co) throw hidden('course');
+      if (['completed', 'cancelled'].includes(co.status)) throw conflict(`course is ${co.status}`);
+      await q(t, `update therapy_sessions set status='cancelled' where course_id=$1 and status='scheduled'`, [id]);
+      await q(t, `update assignments set status='cancelled' where course_id=$1 and status not in ('completed','cancelled')`, [id]);
+      const done = (await one(t, `select count(*)::int n from therapy_sessions where course_id=$1 and status='completed'`, [id])).n;
+      const net = co.price_minor - co.discount_minor;
+      const delivered = co.sessions_planned ? Math.floor(net / co.sessions_planned) * done + Math.min(done, net % co.sessions_planned) : 0;
+      await q(t, `update invoices set adjusted_amount_minor=$2, adjustment_reason=$3 where course_id=$1 and status <> 'cancelled'`, [id, delivered, `Досрочное завершение: ${b.reason}`]);
+      await q(t, `update courses set status='cancelled', cancel_reason=$2, cancelled_at=now() where id=$1`, [id, b.reason]);
+      await audit(t, c, 'course.cancel', 'course', id, { patientId: co.patient_id, details: { reason: b.reason, sessionsDone: done, deliveredMinor: delivered } });
+      return { ok: true, sessionsDone: done, deliveredMinor: delivered };
     });
-    reply.status(201); return r;
   });
 
   app.get('/courses/:id', async (req) => {

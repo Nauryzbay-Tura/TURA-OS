@@ -134,7 +134,8 @@ export async function marketplaceRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const b = parse(z.object({ topN: z.number().int().min(1).max(20).default(3) }), req.body);
     const a = await loadAssignment(db, c, id);
-    if (a.status !== 'clinically_reviewed') throw conflict('Назначение должно пройти клиническую проверку');
+    // A-15: re-publishing is allowed while nobody has accepted yet (e.g. all offers declined).
+    if (!['clinically_reviewed', 'offered'].includes(a.status)) throw conflict('Назначение должно пройти клиническую проверку');
     const course = await one(db, `select co.*, coalesce((select sum(p.amount_minor) from payments p join invoices i on i.id=p.invoice_id where i.course_id=co.id and p.status='confirmed'),0)::bigint as paid
                                     from courses co where id=$1`, [a.course_id]);
     if (course.paid <= 0) throw conflict('Курс не оплачен (нет подтверждённых платежей)');
@@ -201,6 +202,9 @@ export async function marketplaceRoutes(app: FastifyInstance) {
       const a = await one(t, `select a.*, co.patient_id, co.lead_id, co.organization_id from assignments a join courses co on co.id=a.course_id where a.id=$1 for update of a`, [id]);
       if (!a || a.organization_id !== c.orgId) throw hidden('assignment');
       if (a.status !== 'accepted' || !a.specialist_id) throw conflict('Нет принятого предложения для подтверждения');
+      // A-10: no home visits without recorded consent to data processing and to treatment.
+      const cons = await q(t, `select distinct kind from consents where patient_id=$1 and revoked_at is null and kind in ('personal_data','medical_treatment')`, [a.patient_id]);
+      if (cons.length < 2) throw conflict('Нет действующих согласий пациента на обработку данных и медицинское вмешательство');
       const dates = planDates(a.start_date, a.sessions_count);
       if (await slotConflicts(t, a.specialist_id, dates, a.session_time, a.session_minutes)) throw conflict('Конфликт расписания специалиста');
       const maxSeq = (await one(t, `select coalesce(max(seq),0)::int m, count(*) filter (where status='completed')::int done from therapy_sessions where course_id=$1`, [a.course_id]));

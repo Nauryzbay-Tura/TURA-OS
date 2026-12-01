@@ -5,6 +5,7 @@ import { auth, parse } from '../app.js';
 import { requirePerm, branchFilter, Ctx, has } from '../core/rbac.js';
 import { audit, notify } from '../core/audit.js';
 import { hidden, conflict, badRequest } from '../core/errors.js';
+import { assertOrgUser, idempotent } from '../core/guards.js';
 
 export const STAGES: [string, string][] = [
   ['new', 'Новая заявка'], ['awaiting_contact', 'Ожидает контакта'], ['qualification', 'Квалификация'],
@@ -69,7 +70,7 @@ export async function createLead(db: Db, ctx: Ctx | null, orgId: string, b: z.in
       JSON.stringify(b.utm ?? {}), b.preliminaryInfo ?? null, ctx?.userId ?? null]);
   await q(db, `insert into lead_stage_history(lead_id, to_stage, changed_by) values ($1,'new',$2)`, [lead.id, ctx?.userId ?? null]);
   if (partner) await q(db, `insert into referrals(partner_id, lead_id, channel) values ($1,$2,$3)`, [partner.id, lead.id, b.utm?.channel ?? 'link']);
-  await audit(db, ctx, 'lead.create', 'lead', lead.id);
+  await audit(db, ctx, 'lead.create', 'lead', lead.id, { orgId });
   return lead;
 }
 
@@ -107,8 +108,7 @@ export async function crmRoutes(app: FastifyInstance) {
     const b = parse(LeadIn, req.body);
     const branchId = b.branchId ?? (c.branchScope?.[0] ?? (await one(db, `select id from branches where organization_id=$1 order by created_at limit 1`, [c.orgId]))!.id);
     if (c.branchScope && !c.branchScope.includes(branchId)) throw hidden('branch');
-    const lead = await tx((t) => createLead(t, c, c.orgId, b, branchId));
-    reply.status(201); return lead;
+    return idempotent(req, reply, c, () => tx((t) => createLead(t, c, c.orgId, b, branchId)));
   });
 
   app.get('/crm/leads/:id', async (req) => {
@@ -130,6 +130,7 @@ export async function crmRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     await getScopedLead(db, c, id);
     const b = parse(z.object({ nextContactAt: z.string().datetime().nullable().optional(), managerId: z.string().uuid().optional(), preliminaryInfo: z.string().max(4000).optional(), district: z.string().optional() }), req.body);
+    await assertOrgUser(db, c, b.managerId, 'manager');
     await q(db, `update leads set next_contact_at=coalesce($2, next_contact_at), manager_id=coalesce($3, manager_id),
                  preliminary_info=coalesce($4, preliminary_info), district=coalesce($5, district), updated_at=now() where id=$1`,
       [id, b.nextContactAt ?? null, b.managerId ?? null, b.preliminaryInfo ?? null, b.district ?? null]);
@@ -184,6 +185,7 @@ export async function crmRoutes(app: FastifyInstance) {
     const c = auth(req); requirePerm(c, 'lead.write', 'clinical.write');
     const b = parse(z.object({ title: z.string().min(1).max(300), leadId: z.string().uuid().optional(), assigneeId: z.string().uuid().optional(), dueAt: z.string().datetime().optional() }), req.body);
     if (b.leadId) await getScopedLead(db, c, b.leadId);
+    await assertOrgUser(db, c, b.assigneeId, 'assignee');
     const r = await one(db, `insert into tasks(organization_id, title, lead_id, assignee_id, due_at, created_by) values ($1,$2,$3,$4,$5,$6) returning *`,
       [c.orgId, b.title, b.leadId ?? null, b.assigneeId ?? c.userId, b.dueAt ?? null, c.userId]);
     if (b.assigneeId && b.assigneeId !== c.userId) await notify(db, b.assigneeId, 'task', `Новая задача: ${b.title}`);
@@ -228,10 +230,11 @@ export async function crmRoutes(app: FastifyInstance) {
   app.post('/crm/leads/:id/patient', async (req, reply) => {
     const c = auth(req); requirePerm(c, 'patient.write');
     const { id } = req.params as { id: string };
-    const l = await getScopedLead(db, c, id);
-    if (l.patient_id) throw conflict('patient already linked', { patientId: l.patient_id });
+    const l0 = await getScopedLead(db, c, id);
     const b = parse(z.object({ fullName: z.string().min(1).max(200), birthDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), phone: z.string().optional(), district: z.string().optional(), preferredLanguage: z.enum(['ru', 'kk', 'en']).optional() }), req.body);
     const p = await tx(async (t) => {
+      const l = await one(t, `select * from leads where id=$1 for update`, [l0.id]);
+      if (l.patient_id) throw conflict('patient already linked', { patientId: l.patient_id });
       const p = await one(t, `insert into patients(organization_id, branch_id, full_name, birth_date, phone, city, district, preferred_language, created_by)
                              values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
         [c.orgId, l.branch_id, b.fullName, b.birthDate ?? null, b.phone ?? l.phone, l.city, b.district ?? l.district, b.preferredLanguage ?? 'ru', c.userId]);

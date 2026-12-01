@@ -112,7 +112,10 @@ export async function assertPatientAccess(db: Db, ctx: Ctx, patientId: string, k
   if (ctx.specialistId) {
     const a = await one(db,
       `select 1 from assignments a join courses c on c.id=a.course_id
-        where c.patient_id=$1 and a.specialist_id=$2 and a.status in ('assigned','active','completed')`,
+        where c.patient_id=$1 and a.specialist_id=$2
+          and (a.status in ('assigned','active')
+               -- A-11: after completion access lasts 30 days (final reports, handover), then ends
+               or (a.status='completed' and coalesce(c.completed_at, now()) > now() - interval '30 days'))`,
       [patientId, ctx.specialistId]);
     if (a) return;
   }
