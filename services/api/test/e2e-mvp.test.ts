@@ -217,6 +217,10 @@ describe('MVP сквозной сценарий', () => {
   });
 
   it('19. при клинических показаниях создаётся следующий курс', async () => {
+    expect((await mgr.post(`/patients/${S.patient.id}/courses`, { serviceCode: 'course_instructor_10', previousCourseId: S.course.id })).status).toBe(409); // no decision yet
+    expectOk(await doc.post(`/retention/courses/${S.course.id}/decision`, { decision: 'next_course_recommended', patientAgreed: false, goalsNote: 'ходьба без опоры' }));
+    expect((await mgr.post(`/patients/${S.patient.id}/courses`, { serviceCode: 'course_instructor_10', previousCourseId: S.course.id })).body.message).toMatch(/согласия/);
+    expectOk(await doc.post(`/retention/courses/${S.course.id}/decision`, { decision: 'next_course_recommended', patientAgreed: true, goalsNote: 'ходьба без опоры' }));
     S.course2 = expectOk(await mgr.post(`/patients/${S.patient.id}/courses`, { serviceCode: 'course_instructor_10', previousCourseId: S.course.id, discountMinor: 1_000_000 }), 201);
     expect(S.course2.is_repeat).toBe(true);
     expect(S.course2.invoice.amount_minor).toBe(14_000_000);

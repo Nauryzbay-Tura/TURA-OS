@@ -23,6 +23,9 @@ import { analyticsRoutes } from './modules/analytics.js';
 import { dispatchRoutes } from './modules/dispatch/routes.js';
 import { specialistRoutes } from './modules/specialists.js';
 import { documentRoutes } from './modules/documents.js';
+import { proRoutes } from './modules/pro.js';
+import { retentionRoutes } from './modules/retention.js';
+import { qualityRoutes } from './modules/quality.js';
 
 declare module 'fastify' {
   interface FastifyRequest { ctx: Ctx | null }
@@ -92,6 +95,9 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   await app.register(dispatchRoutes, { prefix: '/api/v1' });
   await app.register(specialistRoutes, { prefix: '/api/v1' });
   await app.register(documentRoutes, { prefix: '/api/v1' });
+  await app.register(proRoutes, { prefix: '/api/v1' });
+  await app.register(retentionRoutes, { prefix: '/api/v1' });
+  await app.register(qualityRoutes, { prefix: '/api/v1' });
 
   // Serve built web app (apps/web/dist) when present — single origin, no CORS needed.
   const webDist = join(dirname(fileURLToPath(import.meta.url)), '../../../apps/web/dist');

@@ -52,8 +52,29 @@ export async function familyRoutes(app: FastifyInstance) {
     const invoices = await q(db, `select i.number, i.amount_minor, i.status, i.issued_at,
                                          coalesce((select sum(amount_minor) from payments where invoice_id=i.id and status='confirmed'),0)::bigint paid_minor
                                     from invoices i where i.patient_id=$1 and i.status <> 'cancelled' order by i.issued_at`, [id]);
+    // Per-scale dynamics — only SIGNED measurements; one measurement = baseline only (no "improvement" claims).
+    const byScale = new Map<string, any[]>();
+    for (const d of dynamics) byScale.set(d.template_code, [...(byScale.get(d.template_code) ?? []), d]);
+    const scales = [...byScale.values()].map((arr) => {
+      const first = arr[0], last = arr[arr.length - 1];
+      const single = arr.length === 1;
+      const change = single ? null : Number(last.total) - Number(first.total);
+      const direction = single || change === 0 ? (single ? 'baseline_only' : 'no_change') : ((change! > 0) === first.higher_is_better ? 'improved' : 'worse');
+      return { code: first.template_code, name: first.name, unit: first.unit, higherIsBetter: first.higher_is_better, singleMeasurement: single,
+        baseline: { value: Number(first.total), date: first.signed_at }, current: single ? null : { value: Number(last.total), date: last.signed_at },
+        absoluteChange: change, direction, series: arr.map((a) => ({ date: a.signed_at, value: Number(a.total), kind: a.kind })) };
+    });
+    const bal = await one(db, `select coalesce(sum(due_minor),0)::bigint due, coalesce(sum(paid_minor),0)::bigint paid,
+                                      coalesce(sum(greatest(delivered_minor - paid_minor,0)),0)::bigint debt_delivered,
+                                      coalesce(sum(greatest(due_minor - greatest(delivered_minor, paid_minor),0)) filter (where status not in ('cancelled','completed')),0)::bigint upcoming
+                                 from v_course_balance where patient_id=$1`, [id]);
+    const next = upcoming[0] ?? null;
+    const achievements = goals.filter((g: any) => g.status === 'achieved');
+    const homeTasks = recommendations.length ? [...new Set(recommendations.map((r: any) => r.family_recommendations))].slice(0, 5) : [];
+    const notifications = await q(db, `select title, body, created_at from notifications where user_id=$1 order by created_at desc limit 5`, [c.userId]);
     await audit(db, c, 'family.view', 'patient', id, { patientId: id });
-    return { patient: p, courses, upcoming, specialists, goals, dynamics, recommendations, documents, invoices };
+    return { patient: p, courses, upcoming, next, specialists, goals, achievements, dynamics, scales, recommendations, homeTasks, documents, invoices, notifications,
+      payments: { totalDueMinor: bal.due, paidMinor: bal.paid, debtForDeliveredMinor: bal.debt_delivered, upcomingMinor: bal.upcoming } };
   });
 
   app.get('/family/documents/:docId', async (req) => {
@@ -63,6 +84,19 @@ export async function familyRoutes(app: FastifyInstance) {
     if (!d || !ids.includes(d.patient_id)) throw hidden('document');
     await audit(db, c, 'family.document.read', 'document', docId, { patientId: d.patient_id });
     return d;
+  });
+
+  app.post('/family/patients/:id/feedback', async (req, reply) => {
+    const { c, ids } = await guard(req);
+    const { id } = req.params as { id: string };
+    if (!ids.includes(id)) throw hidden('patient');
+    const b = parse(z.object({ courseId: z.string().uuid().optional(), rating: z.number().int().min(1).max(5), text: z.string().max(2000).optional() }), req.body);
+    const co = b.courseId ? await one(db, `select co.id, (select a.specialist_id from assignments a where a.course_id=co.id and a.status in ('assigned','active','completed') order by a.created_at desc limit 1) sp
+                                             from courses co where co.id=$1 and co.patient_id=$2`, [b.courseId, id]) : null;
+    if (b.courseId && !co) throw hidden('course');
+    const r = await one(db, `insert into patient_feedback(patient_id, course_id, specialist_id, rating, text, author_id) values ($1,$2,$3,$4,$5,$6) returning id`, [id, co?.id ?? null, co?.sp ?? null, b.rating, b.text ?? null, c.userId]);
+    await audit(db, c, 'family.feedback', 'patient_feedback', r.id, { patientId: id, details: { rating: b.rating } });
+    reply.status(201); return { ok: true };
   });
 
   // Feedback / requests to coordinator (consultation, specialist change, question)

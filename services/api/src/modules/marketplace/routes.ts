@@ -11,6 +11,7 @@ import { rank, Candidate, DEFAULT_WEIGHTS, MatchWeights } from './matching.js';
 import { resolvePlan, sessionAccrual } from '../compensation.js';
 import { assertPeriodOpen } from '../periods.js';
 import { planSlots, localTs } from '../dispatch/planner.js';
+import { StructuredSchema, requiredMetrics, validateRequired, safetyAlerts, summarize, DEFAULT_CATEGORIES } from './report.js';
 
 const TZ = 'Asia/Almaty';
 
@@ -272,23 +273,49 @@ export async function marketplaceRoutes(app: FastifyInstance) {
       assistanceLevel: z.enum(['independent', 'supervision', 'minimal', 'moderate', 'maximal', 'dependent']).optional(),
       observations: z.string().max(4000).optional(), safetyNotes: z.string().max(2000).optional(), adverseEvent: z.boolean().default(false),
       familyRecommendations: z.string().max(2000).optional(), nextPlan: z.string().max(2000).optional(), submit: z.boolean().default(false),
+      structured: StructuredSchema.optional(),
     }), req.body);
     return tx(async (t) => {
       const s = await one(t, `select ts.*, co.patient_id, co.service_id, co.organization_id, co.price_minor - co.discount_minor as net, co.sessions_planned,
                                      (ts.scheduled_start at time zone 'Asia/Almaty')::date::text as service_date,
-                                     extract(epoch from ts.scheduled_end - ts.scheduled_start)::int / 60 as minutes, a.payout_per_session_minor from therapy_sessions ts join courses co on co.id=ts.course_id
-                               left join assignments a on a.id=ts.assignment_id where ts.id=$1 and ts.specialist_id=$2 for update of ts`, [id, c.specialistId]);
+                                     extract(epoch from ts.scheduled_end - ts.scheduled_start)::int / 60 as minutes, a.payout_per_session_minor,
+                                     coalesce(cp.risk_level, 1) as risk_level,
+                                     coalesce((select tp.required_metrics from treatment_plans tp where tp.patient_id=co.patient_id and tp.status='approved' order by tp.created_at desc limit 1), '{}') as plan_metrics
+                                from therapy_sessions ts join courses co on co.id=ts.course_id
+                               left join assignments a on a.id=ts.assignment_id left join clinical_profiles cp on cp.patient_id=co.patient_id
+                               where ts.id=$1 and ts.specialist_id=$2 for update of ts`, [id, c.specialistId]);
       if (!s) throw hidden('session');
       if (s.status === 'cancelled') throw conflict('session cancelled');
       if (['submitted', 'confirmed'].includes(s.report_status)) throw conflict('Отчёт уже отправлен; изменения — через клинического руководителя');
       if (b.submit && new Date(s.scheduled_start).getTime() > Date.now() + 2 * 3600e3) throw conflict('Отчёт можно отправить только после начала занятия (черновик сохранить можно)');
-      if (b.submit && (!b.interventions || !b.patientResponse || !b.assistanceLevel)) throw badRequest('Для отправки нужны: вмешательства, реакция пациента, уровень ассистирования');
+      let alerts: string[] = [];
+      if (b.structured) {
+        const names = new Map((await q(t, `select code, name from report_categories where organization_id=$1`, [s.organization_id])).map((r) => [r.code, r.name]));
+        for (const [k, v] of DEFAULT_CATEGORIES) if (!names.has(k)) names.set(k, v);
+        const sum = summarize(b.structured, names);
+        b.interventions = b.interventions || sum.interventions || undefined;
+        b.patientResponse = b.patientResponse || sum.response || undefined;
+        b.safetyNotes = [sum.safety, b.safetyNotes].filter(Boolean).join('; ') || undefined;
+        if (!b.assistanceLevel) {
+          const order = ['independent', 'supervision', 'minimal', 'moderate', 'maximal', 'dependent'];
+          const levels = b.structured.items.map((i) => i.assistance).filter(Boolean) as string[];
+          if (levels.length) b.assistanceLevel = levels.sort((x, y) => order.indexOf(y) - order.indexOf(x))[0] as any; // the highest assistance needed
+        }
+        if (b.submit) {
+          const miss = validateRequired(b.structured, requiredMetrics(s.risk_level, s.plan_metrics));
+          if (miss.length) throw badRequest(`Для отправки нужны: ${miss.join(', ')}`, { missing: miss });
+        }
+        alerts = safetyAlerts(b.structured);
+      }
+      if (b.submit && (!b.interventions || !b.assistanceLevel || (!b.patientResponse && !b.structured))) throw badRequest('Для отправки нужны: вмешательства, реакция пациента, уровень ассистирования');
       const version = s.report_version + 1;
       await q(t, `update therapy_sessions set goals=$2, interventions=$3, patient_response=$4, assistance_level=$5, observations=$6, safety_notes=$7,
                   adverse_event=$8, family_recommendations=$9, next_plan=$10, report_status=$11, report_version=$12, reported_at=now(),
+                  structured=$13, safety_alert=$14,
+                  actual_end = case when $11='submitted' and actual_start is not null then coalesce(actual_end, now()) else actual_end end,
                   status = case when $11='submitted' then 'completed' else status end where id=$1`,
         [id, b.goals ?? null, b.interventions ?? null, b.patientResponse ?? null, b.assistanceLevel ?? null, b.observations ?? null, b.safetyNotes ?? null,
-          b.adverseEvent, b.familyRecommendations ?? null, b.nextPlan ?? null, b.submit ? 'submitted' : 'draft', version]);
+          b.adverseEvent, b.familyRecommendations ?? null, b.nextPlan ?? null, b.submit ? 'submitted' : 'draft', version, b.structured ? JSON.stringify(b.structured) : null, alerts.length > 0]);
       await q(t, `insert into session_report_history(session_id, version, snapshot, author_id) values ($1,$2,$3,$4)`, [id, version, JSON.stringify(b), c.userId]);
       if (b.submit) {
         await assertPeriodOpen(t, s.organization_id, s.service_date);
@@ -299,9 +326,10 @@ export async function marketplaceRoutes(app: FastifyInstance) {
           [c.specialistId, id, s.course_id, acc.amount, acc.planId, s.service_date]);
         await q(t, `update assignments set status='active' where id=$1 and status='assigned'`, [s.assignment_id]);
         if (b.adverseEvent) await reportIncident(t, c, { patientId: s.patient_id, sessionId: id, severity: 'moderate', description: b.safetyNotes || 'Нежелательное событие отмечено в отчёте', sessionStopped: false });
+        if (alerts.length) await reportIncident(t, c, { patientId: s.patient_id, sessionId: id, severity: 'moderate', description: `Сигнал безопасности: ${alerts.join('; ')}`, sessionStopped: false });
       }
       await audit(t, c, b.submit ? 'session.report.submit' : 'session.report.draft', 'therapy_session', id, { patientId: s.patient_id });
-      return { ok: true, reportStatus: b.submit ? 'submitted' : 'draft', version };
+      return { ok: true, reportStatus: b.submit ? 'submitted' : 'draft', version, safetyAlerts: alerts };
     });
   });
 

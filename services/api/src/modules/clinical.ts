@@ -228,9 +228,16 @@ export async function clinicalRoutes(app: FastifyInstance) {
     const c = auth(req); requirePerm(c, 'clinical.write');
     const { id } = req.params as { id: string };
     await assertPatientAccess(db, c, id, 'clinical');
-    const b = parse(z.object({ summary: z.string().min(3).max(8000), approaches: z.string().max(2000).optional(), precautions: z.string().max(2000).optional() }), req.body);
-    const r = await one(db, `insert into treatment_plans(patient_id, summary, approaches, precautions, author_id) values ($1,$2,$3,$4,$5) returning *`,
-      [id, b.summary, b.approaches ?? null, b.precautions ?? null, c.userId]);
+    const b = parse(z.object({ summary: z.string().min(3).max(8000), approaches: z.string().max(2000).optional(), precautions: z.string().max(2000).optional(),
+      requiredMetrics: z.array(z.enum(['bp', 'hr', 'spo2'])).default([]), revisesPlanId: z.string().uuid().optional(), changeReason: z.string().max(1000).optional() }), req.body);
+    let prev: any = null;
+    if (b.revisesPlanId) {
+      prev = await one(db, `select * from treatment_plans where id=$1 and patient_id=$2`, [b.revisesPlanId, id]);
+      if (!prev) throw badRequest('plan not found');
+      if (!b.changeReason) throw badRequest('Укажите причину изменения плана');
+    }
+    const r = await one(db, `insert into treatment_plans(patient_id, summary, approaches, precautions, required_metrics, author_id, version, previous_id, change_reason) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+      [id, b.summary, b.approaches ?? null, b.precautions ?? null, b.requiredMetrics, c.userId, prev ? prev.version + 1 : 1, prev?.id ?? null, b.changeReason ?? null]);
     await audit(db, c, 'plan.create', 'treatment_plan', r.id, { patientId: id });
     reply.status(201); return r;
   });
@@ -279,6 +286,10 @@ export async function clinicalRoutes(app: FastifyInstance) {
       if (!prev) throw badRequest('previous course mismatch');
       const re = await one(db, `select 1 from assessments where course_id=$1 and kind='reassessment' and status='signed'`, [b.previousCourseId]);
       if (!re) throw conflict('Повторный курс возможен после подписанной переоценки предыдущего курса');
+      // Renewal = clinical indication + patient's goals + patient's agreement (directive §9)
+      const out = await one(db, `select decision, patient_agreed from course_outcomes where course_id=$1`, [b.previousCourseId]);
+      if (out?.decision !== 'next_course_recommended') throw conflict('Нет клинического решения «рекомендован следующий курс»');
+      if (out.patient_agreed !== true) throw conflict('Нет согласия пациента/семьи на следующий курс');
     }
     return idempotent(req, reply, c, () => tx(async (t) => {
       const lead = await one(t, `select id from leads where patient_id=$1 order by created_at limit 1`, [id]);

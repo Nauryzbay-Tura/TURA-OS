@@ -6,6 +6,7 @@ import { hashPassword } from '../core/auth.js';
 import { STAGES } from '../modules/crm.js';
 import { DEFAULT_WEIGHTS } from '../modules/marketplace/matching.js';
 import { kzt } from '../core/money.js';
+import { DEFAULT_CATEGORIES } from '../modules/marketplace/report.js';
 
 /** ALL DATA HERE IS SYNTHETIC. Never put real patient data in seeds or fixtures (§22). */
 export const DEMO_PASSWORD = 'tura-demo-2026';
@@ -58,6 +59,8 @@ export async function seedOrg(db: Db, name = 'TURA Rehabilitation') {
     ['marketing_partner', 'Маркетинговый партнёр', 'marketing_partner'], ['manual', 'Ручное добавление', 'other'],
   ];
   for (const [c, n, k] of sources) await q(db, `insert into lead_sources(organization_id, code, name, kind) values ($1,$2,$3,$4)`, [org.id, c, n, k]);
+  let cpos = 0;
+  for (const [code, name] of DEFAULT_CATEGORIES) await q(db, `insert into report_categories(organization_id, code, name, position) values ($1,$2,$3,$4)`, [org.id, code, name, cpos++]);
   // Prices from the directive; editable in Admin → Services. Demo payout model 10 000 ₸/session for instructor course.
   const svc: [string, string, string, number, number, number][] = [
     ['consult', 'Первичная консультация врача', 'consultation', 1, kzt(15000), 0],
