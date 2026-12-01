@@ -73,7 +73,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
     const c = auth(req); requirePerm(c, 'patient.write', 'clinical.write');
     const { id } = req.params as { id: string };
     await assertPatientAccess(db, c, id, 'identity');
-    const b = parse(z.object({ kind: z.enum(['personal_data', 'medical_treatment', 'family_access', 'media_use', 'ai_processing']), grantedByName: z.string().min(1), basis: z.string().optional(), documentRef: z.string().optional() }), req.body);
+    const b = parse(z.object({ kind: z.enum(['personal_data', 'medical_treatment', 'family_access', 'media_use', 'ai_processing', 'referrer_sharing']), grantedByName: z.string().min(1), basis: z.string().optional(), documentRef: z.string().optional() }), req.body);
     const r = await one(db, `insert into consents(patient_id, kind, granted_by_name, basis, document_ref, recorded_by) values ($1,$2,$3,$4,$5,$6) returning *`,
       [id, b.kind, b.grantedByName, b.basis ?? 'patient_consent', b.documentRef ?? null, c.userId]);
     await audit(db, c, 'consent.grant', 'consent', r.id, { patientId: id, details: { kind: b.kind } });

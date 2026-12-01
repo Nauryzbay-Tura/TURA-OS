@@ -65,9 +65,28 @@ export async function connectRoutes(app: FastifyInstance) {
       if (partner.manager_id) await notify(db, partner.manager_id, 'referral', 'Новое направление от партнёра', b.contactName);
       reply.status(201); return { ok: true, message: 'Спасибо! Координатор TURA свяжется с вами.', leadId: lead.id };
     } catch (e: any) {
-      if (e.status === 409) { reply.status(202); return { ok: true, message: 'Спасибо! Координатор TURA свяжется с вами.' }; } // don't leak existence
+      if (e.status === 409) {
+        // A-20: known patient referred again — keep the partner's attribution without revealing that the person exists.
+        const leadId = e.details?.duplicateLeadId;
+        if (leadId) await q(db, `insert into referrals(partner_id, lead_id, channel, note) select $1,$2,$3,'повторное направление' where not exists (select 1 from referrals where partner_id=$1 and lead_id=$2)`, [partner.id, leadId, b.utm?.channel ?? 'link']);
+        reply.status(202); return { ok: true, message: 'Спасибо! Координатор TURA свяжется с вами.' };
+      }
       throw e;
     }
+  });
+
+  // Patient self-request from the website / landing page (minimal data, explicit consent).
+  app.post('/public/request', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const b = parse(z.object({ org: z.string().uuid().optional(), contactName: z.string().min(1).max(200), phone: z.string().min(5).max(40), consentPersonalData: z.literal(true),
+      utm: z.record(z.string(), z.string().max(100)).optional() }), req.body);
+    const org = b.org ? await one(db, `select id from organizations where id=$1`, [b.org]) : await one(db, `select id from organizations order by created_at limit 1`);
+    if (!org) throw badRequest('unknown organisation');
+    const branch = await one(db, `select id from branches where organization_id=$1 order by created_at limit 1`, [org.id]);
+    try {
+      const lead = await tx((t) => createLead(t, null, org.id, { contactName: b.contactName, phone: b.phone, sourceCode: 'website', utm: b.utm ?? {} }, branch.id));
+      await audit(db, null, 'request.public', 'lead', lead.id, { orgId: org.id });
+    } catch (e: any) { if (e.status !== 409) throw e; }
+    reply.status(201); return { ok: true, message: 'Спасибо! Координатор TURA свяжется с вами.' };
   });
 
   // Partner portal: own referrals with coarse status only.
