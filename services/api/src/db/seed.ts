@@ -48,6 +48,7 @@ export async function seedReference(db: Db) {
 export async function seedOrg(db: Db, name = 'TURA Rehabilitation') {
   const org = await one(db, `insert into organizations(name) values ($1) returning *`, [name]);
   const branch = await one(db, `insert into branches(organization_id, name, city) values ($1,'TURA Network Astana','Астана') returning *`, [org.id]);
+  await q(db, `insert into profit_centers(organization_id, branch_id, code, name, kind) values ($1,$2,'AST','TURA Network Astana','branch'), ($1,null,'CORP','Корпоративный центр (общие расходы)','corporate')`, [org.id, branch.id]);
   let pos = 0;
   for (const [code, n] of STAGES) await q(db, `insert into pipeline_stages(organization_id, code, name, position, is_terminal) values ($1,$2,$3,$4,$5)`,
     [org.id, code, n, pos++, ['lost', 'archive'].includes(code)]);

@@ -8,6 +8,8 @@ import { hidden, conflict, badRequest, forbidden } from '../../core/errors.js';
 import { moveLead } from '../crm.js';
 import { reportIncident } from '../clinical.js';
 import { rank, Candidate, DEFAULT_WEIGHTS, MatchWeights } from './matching.js';
+import { resolvePlan, sessionAccrual } from '../compensation.js';
+import { assertPeriodOpen } from '../periods.js';
 
 const TZ = 'Asia/Almaty';
 
@@ -277,7 +279,9 @@ export async function marketplaceRoutes(app: FastifyInstance) {
       familyRecommendations: z.string().max(2000).optional(), nextPlan: z.string().max(2000).optional(), submit: z.boolean().default(false),
     }), req.body);
     return tx(async (t) => {
-      const s = await one(t, `select ts.*, co.patient_id, a.payout_per_session_minor from therapy_sessions ts join courses co on co.id=ts.course_id
+      const s = await one(t, `select ts.*, co.patient_id, co.service_id, co.organization_id, co.price_minor - co.discount_minor as net, co.sessions_planned,
+                                     (ts.scheduled_start at time zone 'Asia/Almaty')::date::text as service_date,
+                                     extract(epoch from ts.scheduled_end - ts.scheduled_start)::int / 60 as minutes, a.payout_per_session_minor from therapy_sessions ts join courses co on co.id=ts.course_id
                                left join assignments a on a.id=ts.assignment_id where ts.id=$1 and ts.specialist_id=$2 for update of ts`, [id, c.specialistId]);
       if (!s) throw hidden('session');
       if (s.status === 'cancelled') throw conflict('session cancelled');
@@ -292,8 +296,12 @@ export async function marketplaceRoutes(app: FastifyInstance) {
           b.adverseEvent, b.familyRecommendations ?? null, b.nextPlan ?? null, b.submit ? 'submitted' : 'draft', version]);
       await q(t, `insert into session_report_history(session_id, version, snapshot, author_id) values ($1,$2,$3,$4)`, [id, version, JSON.stringify(b), c.userId]);
       if (b.submit) {
-        await q(t, `insert into accruals(specialist_id, session_id, course_id, amount_minor, kind) values ($1,$2,$3,$4,'per_session') on conflict (session_id) do nothing`,
-          [c.specialistId, id, s.course_id, s.payout_per_session_minor ?? 0]);
+        await assertPeriodOpen(t, s.organization_id, s.service_date);
+        const earned = Math.floor(s.net / s.sessions_planned) + (s.seq <= s.net % s.sessions_planned ? 1 : 0);
+        const plan = await resolvePlan(t, s.organization_id, c.specialistId!, s.service_id, s.service_date);
+        const acc = sessionAccrual(plan, s.payout_per_session_minor ?? 0, earned, s.minutes);
+        if (acc) await q(t, `insert into accruals(specialist_id, session_id, course_id, amount_minor, kind, compensation_plan_id, service_date) values ($1,$2,$3,$4,'per_session',$5,$6) on conflict (session_id) do nothing`,
+          [c.specialistId, id, s.course_id, acc.amount, acc.planId, s.service_date]);
         await q(t, `update assignments set status='active' where id=$1 and status='assigned'`, [s.assignment_id]);
         if (b.adverseEvent) await reportIncident(t, c, { patientId: s.patient_id, sessionId: id, severity: 'moderate', description: b.safetyNotes || 'Нежелательное событие отмечено в отчёте', sessionStopped: false });
       }

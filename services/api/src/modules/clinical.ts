@@ -9,6 +9,8 @@ import { hashPassword } from '../core/auth.js';
 import { moveLead } from './crm.js';
 import { fmtKzt } from '../core/money.js';
 import { assertOrgUser, nextInvoiceNumber, idempotent } from '../core/guards.js';
+import { resolvePlan } from './compensation.js';
+import { assertPeriodOpen } from './periods.js';
 
 // ── Assessment template schema & scoring ──
 type Field = { key: string; label: string; type: 'int' | 'number'; min: number; max: number };
@@ -331,6 +333,16 @@ export async function clinicalRoutes(app: FastifyInstance) {
     if (open.n > 0) throw conflict(`Есть ${open.n} незавершённых занятий`);
     await tx(async (t) => {
       await q(t, `update courses set status='completed', completed_at=now() where id=$1`, [id]);
+      // per_course remuneration: one accrual per specialist who delivered sessions, on completion date
+      const today = new Date().toISOString().slice(0, 10);
+      for (const sp of await q(t, `select distinct specialist_id from therapy_sessions where course_id=$1 and status='completed'`, [id])) {
+        const plan = await resolvePlan(t, c.orgId, sp.specialist_id, co.service_id, today);
+        if (plan?.model === 'per_course') {
+          await assertPeriodOpen(t, c.orgId, today);
+          await q(t, `insert into accruals(specialist_id, course_id, amount_minor, kind, compensation_plan_id, service_date) values ($1,$2,$3,'per_course',$4,$5)`,
+            [sp.specialist_id, id, plan.amount_minor, plan.id, today]);
+        }
+      }
       await q(t, `update assignments set status='completed' where course_id=$1 and status in ('assigned','active')`, [id]);
       if (co.lead_id) await moveLead(t, c, co.lead_id, 'course_completed');
       await audit(t, c, 'course.complete', 'course', id, { patientId: co.patient_id });

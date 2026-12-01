@@ -6,7 +6,7 @@ import { requirePerm, ROLE_MATRIX, has } from '../core/rbac.js';
 import { audit } from '../core/audit.js';
 import { hashPassword, revokeAllUserSessions } from '../core/auth.js';
 import { badRequest, hidden } from '../core/errors.js';
-import { financeSummary } from './finance.js';
+import { periodMetrics, stateMetrics, cac, ltv, conversions } from './analytics.js';
 import { assertOrgBranch } from '../core/guards.js';
 
 export async function adminRoutes(app: FastifyInstance) {
@@ -35,11 +35,13 @@ export async function adminRoutes(app: FastifyInstance) {
     const capacity = await one(db, `select coalesce(sum(sp.max_active_courses),0)::int as capacity,
                                           coalesce(sum((select count(*) from assignments x where x.specialist_id=sp.id and x.status in ('assigned','active'))),0)::int as used
                                      from specialists sp join users u on u.id=sp.user_id where u.organization_id=$1 and sp.is_active`, [o]);
+    // A-13: one row per lead (no duplication by multiple courses); courses/value via correlated subqueries
     const bySource = await q(db, `select coalesce(s.name, 'Не указан') as source, count(l.id)::int as leads,
-                                         count(distinct co.id)::int as courses,
-                                         coalesce(sum(co.price_minor - co.discount_minor),0)::bigint as course_value_minor
-                                    from leads l left join lead_sources s on s.id=l.source_id left join courses co on co.lead_id=l.id and co.status <> 'cancelled'
-                                   where l.organization_id=$1 and l.merged_into_id is null group by 1 order by leads desc`, [o]);
+                                         count(l.id) filter (where exists (select 1 from courses co where (co.lead_id=l.id or co.patient_id=l.patient_id) and co.status <> 'cancelled'))::int as converted,
+                                         coalesce(sum((select sum(co.price_minor - co.discount_minor) from courses co where co.lead_id=l.id and co.status <> 'cancelled')),0)::bigint as course_value_minor
+                                    from leads l left join lead_sources s on s.id=l.source_id
+                                   where l.organization_id=$1 and l.merged_into_id is null and (l.created_at at time zone 'Asia/Almaty')::date between $2 and $3
+                                   group by 1 order by leads desc`, [o, from, to]);
     const funnel = await q(db, `select ps.code, ps.name, count(l.id)::int as n from pipeline_stages ps
                                   left join leads l on l.stage_code=ps.code and l.organization_id=ps.organization_id and l.merged_into_id is null
                                  where ps.organization_id=$1 group by ps.code, ps.name, ps.position order by ps.position`, [o]);
@@ -58,14 +60,15 @@ export async function adminRoutes(app: FastifyInstance) {
       capacity: { ...capacity, free: capacity.capacity - capacity.used, utilization_pct: conv(capacity.used, capacity.capacity) },
       bySource, funnel, specialistLoad: load, quality,
     };
+    result.conversions = await conversions(db, o, { from, to });
     if (has(c, 'finance.read')) {
-      result.finance = await financeSummary(db, o, from, to);
-      const mkt = await one(db, `select coalesce(sum(amount_minor),0)::bigint v from expenses where organization_id=$1 and category in ('advertising','marketing') and incurred_on between $2 and $3`, [o, from, to]);
-      const newPatients = await one(db, `select count(distinct co.patient_id)::int n from courses co where co.organization_id=$1 and not co.is_repeat and co.created_at::date between $2 and $3`, [o, from, to]);
-      const ltv = await one(db, `select coalesce(avg(t),0)::bigint v from (select sum(price_minor - discount_minor) t from courses where organization_id=$1 and status <> 'cancelled' group by patient_id) x`, [o]);
-      const cac = newPatients.n ? Math.round(mkt.v / newPatients.n) : null;
-      result.unitEconomics = { marketingSpendMinor: mkt.v, newPayingPatients: newPatients.n, cacMinor: cac, ltvMinor: ltv.v, ltvToCac: cac ? Math.round((ltv.v / cac) * 10) / 10 : null,
-        note: 'LTV = средняя суммарная стоимость курсов на пациента (по выручке, не по марже). CAC = маркетинговые расходы периода / новые платящие пациенты.' };
+      const f = { from, to };
+      result.finance = await periodMetrics(db, o, f);
+      result.state = await stateMetrics(db, o, {});
+      const [cc, lt] = await Promise.all([cac(db, o, f), ltv(db, o, f)]);
+      result.unitEconomics = { cac: cc.blended, cacBySource: cc.bySource, ltv: lt,
+        ltvToCac: cc.blended.cacMinor && lt.sufficient ? Math.round((lt.contributionLtvMinor / cc.blended.cacMinor) * 10) / 10 : null,
+        note: 'LTV/CAC считается по Contribution LTV и только при достаточном числе наблюдений. Определения — docs/METRICS.md' };
     }
     return result;
   });

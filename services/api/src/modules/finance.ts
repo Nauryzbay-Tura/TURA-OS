@@ -7,6 +7,8 @@ import { audit } from '../core/audit.js';
 import { hidden, conflict, badRequest } from '../core/errors.js';
 import { moveLead } from './crm.js';
 import { idempotent } from '../core/guards.js';
+import { assertPeriodOpen } from './periods.js';
+import { periodMetrics, stateMetrics } from './analytics.js';
 
 /** Net confirmed money on an invoice: confirmed payments minus refunds. */
 export const NET_PAID = (inv: string) => `(coalesce((select sum(p.amount_minor) from payments p where p.invoice_id=${inv}.id and p.status='confirmed'),0)
@@ -77,6 +79,7 @@ export async function financeRoutes(app: FastifyInstance) {
       const due = inv.adjusted_amount_minor ?? inv.amount_minor;
       const paid = await one(t, `select coalesce(sum(amount_minor),0)::bigint v from payments where invoice_id=$1 and status in ('pending','confirmed')`, [id]);
       if (paid.v + b.amountMinor > due) throw badRequest('Сумма превышает остаток по счёту');
+      await assertPeriodOpen(t, c.orgId, b.paidAt ?? new Date());
       if (b.externalRef) {
         const dup = await one(t, `select 1 from payments p join invoices i on i.id=p.invoice_id where i.organization_id=$1 and p.method=$2 and p.external_ref=$3 and p.status <> 'rejected'`, [c.orgId, b.method, b.externalRef]);
         if (dup) throw conflict('Платёж с таким номером операции уже зарегистрирован');
@@ -185,10 +188,14 @@ export async function financeRoutes(app: FastifyInstance) {
 
   app.post('/finance/expenses', async (req, reply) => {
     const c = auth(req); requirePerm(c, 'finance.write');
-    const b = parse(z.object({ category: z.enum(['payroll', 'advertising', 'marketing', 'it', 'ai_services', 'transport', 'legal', 'training', 'taxes', 'other']), amountMinor: z.number().int().positive(), incurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), description: z.string().max(500).optional(), leadSourceCode: z.string().optional() }), req.body);
+    const b = parse(z.object({ category: z.enum(['payroll', 'advertising', 'marketing', 'it', 'ai_services', 'transport', 'legal', 'training', 'taxes', 'other']), amountMinor: z.number().int().positive(), incurredOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), description: z.string().max(500).optional(), leadSourceCode: z.string().optional(), profitCenterId: z.string().uuid().optional() }), req.body);
+    await assertPeriodOpen(db, c.orgId, b.incurredOn);
     const src = b.leadSourceCode ? await one(db, `select id from lead_sources where organization_id=$1 and code=$2`, [c.orgId, b.leadSourceCode]) : null;
-    const r = await one(db, `insert into expenses(organization_id, category, amount_minor, incurred_on, description, lead_source_id, created_by) values ($1,$2,$3,$4,$5,$6,$7) returning *`,
-      [c.orgId, b.category, b.amountMinor, b.incurredOn, b.description ?? null, src?.id ?? null, c.userId]);
+    if (b.leadSourceCode && !src) throw badRequest('unknown source');
+    const pc = b.profitCenterId ? await one(db, `select id, branch_id from profit_centers where id=$1 and organization_id=$2`, [b.profitCenterId, c.orgId]) : null;
+    if (b.profitCenterId && !pc) throw badRequest('unknown profit center');
+    const r = await one(db, `insert into expenses(organization_id, category, amount_minor, incurred_on, description, lead_source_id, profit_center_id, branch_id, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+      [c.orgId, b.category, b.amountMinor, b.incurredOn, b.description ?? null, src?.id ?? null, pc?.id ?? null, pc?.branch_id ?? null, c.userId]);
     await audit(db, c, 'expense.create', 'expense', r.id);
     reply.status(201); return r;
   });
@@ -233,4 +240,79 @@ export async function financeRoutes(app: FastifyInstance) {
     await audit(db, c, 'payout.mark_paid', 'payout', id);
     return { ok: true };
   });
+
+  // ── Compensation plans (history: never updated, superseded by new rows) ──
+  app.get('/finance/compensation-plans', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.read', 'payout.manage');
+    return q(db, `select cp.*, u.full_name as specialist_name, s.name as service_name from compensation_plans cp
+                   left join specialists sp on sp.id=cp.specialist_id left join users u on u.id=sp.user_id left join services s on s.id=cp.service_id
+                   where cp.organization_id=$1 order by cp.valid_from desc, cp.created_at desc`, [c.orgId]);
+  });
+  app.post('/finance/compensation-plans', async (req, reply) => {
+    const c = auth(req); requirePerm(c, 'payout.manage');
+    const b = parse(z.object({ specialistId: z.string().uuid().optional(), serviceCode: z.string().optional(), model: z.enum(['per_session', 'per_course', 'percent_of_session', 'hourly']),
+      amountMinor: z.number().int().min(0).optional(), percentBp: z.number().int().min(0).max(10000).optional(), validFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().max(500).optional() }), req.body);
+    if ((b.model === 'percent_of_session') !== (b.percentBp !== undefined) || (b.model !== 'percent_of_session') !== (b.amountMinor !== undefined)) throw badRequest('percent_of_session требует percentBp, остальные модели — amountMinor');
+    const sp = b.specialistId ? await one(db, `select sp.id from specialists sp join users u on u.id=sp.user_id where sp.id=$1 and u.organization_id=$2`, [b.specialistId, c.orgId]) : null;
+    if (b.specialistId && !sp) throw badRequest('specialist not found');
+    const svc = b.serviceCode ? await one(db, `select id from services where organization_id=$1 and code=$2`, [c.orgId, b.serviceCode]) : null;
+    if (b.serviceCode && !svc) throw badRequest('service not found');
+    const r = await tx(async (t) => {
+      // close the previous plan for the same scope the day before the new one starts
+      await q(t, `update compensation_plans set valid_to = $5::date - 1 where organization_id=$1 and specialist_id is not distinct from $2 and service_id is not distinct from $3
+                   and (valid_to is null or valid_to >= $5::date) and valid_from < $5::date and $4 = true`, [c.orgId, sp?.id ?? null, svc?.id ?? null, true, b.validFrom]);
+      const r = await one(t, `insert into compensation_plans(organization_id, specialist_id, service_id, model, amount_minor, percent_bp, valid_from, note, created_by)
+                              values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`, [c.orgId, sp?.id ?? null, svc?.id ?? null, b.model, b.amountMinor ?? null, b.percentBp ?? null, b.validFrom, b.note ?? null, c.userId]);
+      await audit(t, c, 'compensation.plan.create', 'compensation_plan', r.id, { details: b });
+      return r;
+    });
+    reply.status(201); return r;
+  });
+
+  // ── Financial periods ──
+  app.get('/finance/periods', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.read');
+    return q(db, `select period, status, closed_at, snapshot from financial_periods where organization_id=$1 order by period desc`, [c.orgId]);
+  });
+  app.post('/finance/periods/:period/close', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.confirm');
+    const { period } = req.params as { period: string };
+    if (!/^\d{4}-\d{2}$/.test(period)) throw badRequest('period must be YYYY-MM');
+    const start = `${period}-01`;
+    const end = new Date(start + 'T00:00:00Z'); end.setUTCMonth(end.getUTCMonth() + 1); end.setUTCDate(0);
+    if (end.toISOString().slice(0, 10) >= new Date().toISOString().slice(0, 10)) throw conflict('Нельзя закрыть текущий или будущий период');
+    const pending = await one(db, `select count(*)::int n from payments p join invoices i on i.id=p.invoice_id where i.organization_id=$1 and p.status='pending' and (p.paid_at at time zone 'Asia/Almaty')::date between $2 and $3`, [c.orgId, start, end.toISOString().slice(0, 10)]);
+    if (pending.n) throw conflict(`В периоде ${pending.n} несверенных платежей`);
+    const snapshot = await periodMetrics(db, c.orgId, { from: start, to: end.toISOString().slice(0, 10) });
+    await q(db, `insert into financial_periods(organization_id, period, status, closed_by, closed_at, snapshot) values ($1,$2,'closed',$3,now(),$4)
+                 on conflict (organization_id, period) do update set status='closed', closed_by=excluded.closed_by, closed_at=now(), snapshot=excluded.snapshot`, [c.orgId, start, c.userId, JSON.stringify(snapshot)]);
+    await audit(db, c, 'finance.period.close', 'financial_period', period, { details: snapshot });
+    return { ok: true, snapshot };
+  });
+  app.post('/finance/periods/:period/reopen', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.confirm');
+    if (!c.roles.includes('owner')) throw conflict('Открыть закрытый период может только владелец');
+    const { period } = req.params as { period: string };
+    await q(db, `update financial_periods set status='open' where organization_id=$1 and period=($2 || '-01')::date`, [c.orgId, period]);
+    await audit(db, c, 'finance.period.reopen', 'financial_period', period);
+    return { ok: true };
+  });
+
+  // ── Budgets (plan) & profit centres ──
+  app.get('/finance/profit-centers', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.read', 'finance.write');
+    return q(db, `select * from profit_centers where organization_id=$1 order by kind, name`, [c.orgId]);
+  });
+  app.put('/finance/budgets', async (req) => {
+    const c = auth(req); requirePerm(c, 'finance.confirm');
+    const b = parse(z.object({ period: z.string().regex(/^\d{4}-\d{2}$/), profitCenterId: z.string().uuid().nullable().optional(),
+      metric: z.enum(['earned_revenue', 'cash_in', 'direct_cost', 'opex', 'marketing', 'new_paying_patients', 'sessions']), planned: z.number().int() }), req.body);
+    if (b.profitCenterId && !(await one(db, `select 1 from profit_centers where id=$1 and organization_id=$2`, [b.profitCenterId, c.orgId]))) throw badRequest('unknown profit center');
+    const r = await one(db, `insert into budgets(organization_id, period, profit_center_id, metric, planned, created_by) values ($1,($2 || '-01')::date,$3,$4,$5,$6)
+                             on conflict (organization_id, period, profit_center_id, metric) do update set planned=excluded.planned, created_by=excluded.created_by, created_at=now() returning *`,
+      [c.orgId, b.period, b.profitCenterId ?? null, b.metric, b.planned, c.userId]);
+    await audit(db, c, 'finance.budget.set', 'budget', r.id, { details: b });
+    return r;
+  });
+  void stateMetrics;
 }

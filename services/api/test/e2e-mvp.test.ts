@@ -238,7 +238,7 @@ describe('MVP сквозной сценарий', () => {
     expect(d.operations.new_leads).toBeGreaterThanOrEqual(1);
     expect(d.operations.repeat_courses).toBe(1);
     expect(d.finance.grossMarginMinor).toBe(6_500_000);
-    expect(d.unitEconomics.cacMinor).toBe(25_000_000);
+    expect(d.unitEconomics.cac.cacMinor).toBe(25_000_000);
     expect(d.funnel.find((f: any) => f.code === 'repeat_course').n).toBe(1);
     const audit = expectOk(await owner.get(`/admin/audit?patientId=${S.patient.id}`));
     expect(audit.some((a: any) => a.action === 'patient.clinical.read')).toBe(true);
