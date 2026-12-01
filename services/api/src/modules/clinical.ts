@@ -11,6 +11,7 @@ import { fmtKzt } from '../core/money.js';
 import { assertOrgUser, nextInvoiceNumber, idempotent } from '../core/guards.js';
 import { resolvePlan } from './compensation.js';
 import { checkPassword } from '../core/crypto.js';
+import { templateFor } from './documents.js';
 import { assertPeriodOpen } from './periods.js';
 
 // ── Assessment template schema & scoring ──
@@ -374,6 +375,8 @@ export async function clinicalRoutes(app: FastifyInstance) {
         : `- ${first.name}: ${first.total}${unit}`;
     });
     const titles: Record<string, string> = { initial_conclusion: 'Первичное консультативное заключение', repeat_conclusion: 'Повторное консультативное заключение', rehab_plan: 'Индивидуальный план реабилитации', course_report: 'Отчёт о прохождении курса', family_recommendations: 'Рекомендации для семьи', referrer_letter: 'Заключение для направившего врача' };
+    const tpl = await templateFor(db, c.orgId, b.kind);
+    titles[b.kind] = tpl.title;
     const body = [
       `# ${titles[b.kind]}`, '', `**Пациент:** ${p.full_name}${p.birth_date ? `, д.р. ${p.birth_date}` : ''}`,
       prof?.primary_diagnosis ? `**Основной диагноз:** ${prof.primary_diagnosis}${prof.icd10 ? ` (${prof.icd10})` : ''}` : '',

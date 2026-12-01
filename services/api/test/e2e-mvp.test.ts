@@ -186,7 +186,14 @@ describe('MVP сквозной сценарий', () => {
     expect(S.doc.body_md).not.toMatch(/Timed Up and Go.*21/); // TUG reassessment unsigned → excluded
     expect(S.doc.status).toBe('draft');
     expect((await mgr.post(`/documents/${S.doc.id}/approve`, { visibleToFamily: true })).status).toBe(403);
+    const draftPdf = await doc.get(`/documents/${S.doc.id}/export?format=pdf`);
+    expect(draftPdf.status).toBe(200); expect(String(draftPdf.body).startsWith('%PDF')).toBe(true);
+    expect((await fam?.get?.(`/family/documents/${S.doc.id}/export`))?.status ?? 404).toBe(404);
     expectOk(await doc.post(`/documents/${S.doc.id}/approve`, { visibleToFamily: true }));
+    expect((await doc.put(`/documents/${S.doc.id}/draft`, { bodyMd: 'x' })).status).toBe(409); // approved is immutable
+    const v2 = expectOk(await doc.post(`/documents/${S.doc.id}/new-version`, { bodyMd: S.doc.body_md + '\n\nДополнение.' }), 201);
+    expect(v2.version).toBe(2);
+    expect((await doc.post(`/documents/${S.doc.id}/new-version`, { bodyMd: 'x' })).status).toBe(409);
     expectOk(await doc.post(`/courses/${S.course.id}/complete`));
   });
 
@@ -202,6 +209,7 @@ describe('MVP сквозной сценарий', () => {
     expect(barthel).toEqual([50, 80]);
     expect(v.dynamics.find((d: any) => d.template_code === 'tug' && d.kind === 'reassessment')).toBeUndefined(); // unsigned hidden
     expect(v.documents).toHaveLength(1);
+    expect((await fam.get(`/family/documents/${v.documents[0].id}/export?format=docx`)).status).toBe(200);
     expect(v.recommendations.length).toBeGreaterThan(0);
     // Family cannot hit staff/clinical endpoints
     expect((await fam.get(`/patients/${S.patient.id}/clinical`)).status).toBe(404);
