@@ -65,7 +65,7 @@ export async function seedOrg(db: Db, name = 'TURA Rehabilitation') {
     ['course_lead_10', 'Курс ведущего специалиста, 10 занятий', 'course', 10, kzt(240000), kzt(16000)],
   ];
   for (const [c, n, k, s, p, po] of svc) await q(db, `insert into services(organization_id, code, name, kind, sessions_count, price_minor, default_payout_per_session_minor) values ($1,$2,$3,$4,$5,$6,$7)`, [org.id, c, n, k, s, p, po]);
-  await q(db, `insert into settings(organization_id, key, value) values ($1,'matching.weights',$2), ($1,'ui.locales',$3)`,
+  await q(db, `insert into settings(organization_id, key, value) values ($1,'matching.weights',$2), ($1,'ui.locales',$3), ($1,'security.mfa_required_for_privileged','true')`,
     [org.id, JSON.stringify(DEFAULT_WEIGHTS), JSON.stringify(['ru', 'kk'])]);
   return { org, branch };
 }
@@ -87,6 +87,9 @@ export async function createSpecialist(db: Db, userId: string, branchId: string,
 export async function seedDemo(db: Db) {
   await seedReference(db);
   const { org, branch } = await seedOrg(db);
+  // DEMO ONLY: MFA enforcement for privileged roles is switched off so the demo accounts can log in with a password.
+  // Production organisations keep the default (true). See SECURITY.md.
+  await q(db, `update settings set value='false' where organization_id=$1 and key='security.mfa_required_for_privileged'`, [org.id]);
   const owner = await createUser(db, org.id, 'owner@tura.test', 'Владелец (демо)', ['owner', 'physician']);
   const doctor = await createUser(db, org.id, 'doctor@tura.test', 'Врач-реабилитолог (демо)', ['physician', 'medical_director']);
   const supervisor = await createUser(db, org.id, 'supervisor@tura.test', 'Клинический руководитель (демо)', ['clinical_supervisor']);

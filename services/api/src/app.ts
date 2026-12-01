@@ -26,8 +26,10 @@ declare module 'fastify' {
 }
 
 /** Get the authenticated context or throw 401. */
-export function auth(req: FastifyRequest): Ctx {
+export function auth(req: FastifyRequest, opts: { allowMfaSetup?: boolean } = {}): Ctx {
   if (!req.ctx) throw new HttpError(401, 'unauthenticated');
+  // Privileged users without MFA (when policy requires it) can only reach the enrolment endpoints.
+  if (req.ctx.mfaSetupRequired && !opts.allowMfaSetup) throw new HttpError(403, 'mfa_setup_required', 'Для вашей роли нужно включить двухфакторную аутентификацию');
   return req.ctx;
 }
 

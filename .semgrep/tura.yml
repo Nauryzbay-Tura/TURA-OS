@@ -1,0 +1,42 @@
+rules:
+  - id: tura-sql-request-interpolation
+    message: User input interpolated into SQL text. Use parameters ($1) instead.
+    severity: ERROR
+    languages: [typescript]
+    patterns:
+      - pattern-either:
+          - pattern: q($DB, `...${$REQ.body.$X}...`, ...)
+          - pattern: one($DB, `...${$REQ.body.$X}...`, ...)
+          - pattern: q($DB, `...${$REQ.query.$X}...`, ...)
+          - pattern: one($DB, `...${$REQ.query.$X}...`, ...)
+          - pattern: q($DB, `...${$REQ.params.$X}...`, ...)
+          - pattern: one($DB, `...${$REQ.params.$X}...`, ...)
+          - pattern: q($DB, `...${b.$X}...`, ...)
+          - pattern: one($DB, `...${b.$X}...`, ...)
+  - id: tura-no-localstorage-in-web
+    message: Do not store data in localStorage/sessionStorage (medical data must not live in the browser).
+    severity: ERROR
+    languages: [typescript]
+    paths: { include: [apps/] }
+    pattern-either:
+      - pattern: localStorage.$F(...)
+      - pattern: sessionStorage.$F(...)
+  - id: tura-no-eval
+    message: eval / new Function are forbidden
+    severity: ERROR
+    languages: [typescript]
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+  - id: tura-dangerous-html
+    message: dangerouslySetInnerHTML requires sanitisation review
+    severity: WARNING
+    languages: [typescript]
+    pattern: <$E dangerouslySetInnerHTML={...} />
+  - id: tura-log-request-body
+    message: Never log request bodies (may contain medical data or passwords)
+    severity: ERROR
+    languages: [typescript]
+    pattern-either:
+      - pattern: console.log(..., $REQ.body, ...)
+      - pattern: $APP.log.$L(..., $REQ.body, ...)

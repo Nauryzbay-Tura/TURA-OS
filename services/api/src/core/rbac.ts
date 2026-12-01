@@ -55,10 +55,14 @@ export interface Ctx {
   specialistId: string | null;
   partnerId: string | null;
   ip?: string;
+  /** privileged role + organisation policy requires MFA */
+  mfaRequiredByPolicy?: boolean;
+  /** ...and the user has not enrolled yet */
+  mfaSetupRequired?: boolean;
 }
 
 export async function loadCtx(db: Db, userId: string): Promise<Ctx | null> {
-  const u = await one(db, `select id, organization_id, full_name from users where id=$1 and is_active`, [userId]);
+  const u = await one(db, `select id, organization_id, full_name, mfa_enabled from users where id=$1 and is_active`, [userId]);
   if (!u) return null;
   const grants = await q<{ role_code: string; branch_id: string | null }>(db,
     `select role_code, branch_id from user_roles
@@ -72,7 +76,11 @@ export async function loadCtx(db: Db, userId: string): Promise<Ctx | null> {
   }
   const sp = await one<{ id: string }>(db, `select id from specialists where user_id=$1 and is_active`, [userId]);
   const pa = await one<{ id: string }>(db, `select id from partners where user_id=$1`, [userId]);
+  const privileged = grants.some((g) => ROLE_MATRIX[g.role_code]?.privileged);
+  const policy = privileged ? await one(db, `select value from settings where organization_id=$1 and key='security.mfa_required_for_privileged'`, [u.organization_id]) : null;
+  const mfaRequiredByPolicy = privileged && (policy ? policy.value === true : true);
   return {
+    mfaRequiredByPolicy, mfaSetupRequired: mfaRequiredByPolicy && !u.mfa_enabled,
     userId, orgId: u.organization_id, name: u.full_name,
     roles: [...new Set(grants.map((g) => g.role_code))], perms,
     branchScope: orgWide ? null : [...branches],

@@ -1,5 +1,6 @@
 name: ci
-on: { push: { branches: [main] }, pull_request: {} }
+on: { push: { branches: [main] }, pull_request: {}, schedule: [{ cron: '17 2 * * 1' }] }
+permissions: { contents: read }
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -21,3 +22,32 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @tura/web build
       - run: pnpm test
+      - name: Backup → restore verification
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/tura_test
+          PGADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: sudo apt-get install -y postgresql-client >/dev/null && ./scripts/verify-restore.sh
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: Dependency audit (fails on high/critical)
+        run: pnpm audit --prod --audit-level high
+
+  sast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Semgrep (OSS rules)
+        run: |
+          pipx install semgrep
+          semgrep scan --error --config .semgrep/tura.yml --config p/typescript --config p/nodejsscan --config p/secrets --config p/sql-injection \
+            --exclude node_modules --exclude dist services apps
+      - name: Secret scan (gitleaks CLI, no licence needed)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest detect --source=/repo --no-git --redact -v

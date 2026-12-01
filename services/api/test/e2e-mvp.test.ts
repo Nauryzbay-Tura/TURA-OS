@@ -192,8 +192,8 @@ describe('MVP сквозной сценарий', () => {
 
   it('18. семья получает доступ только к разрешённым результатам', async () => {
     expectOk(await mgr.post(`/patients/${S.patient.id}/family`, { fullName: 'Родственник (синтетика)', email: 'family@tura.test', relation: 'дочь',
-      consentId: S.consent_family_access.id, initialPassword: 'family-demo-2026' }), 201);
-    fam = await login(app, 'family@tura.test', 'family-demo-2026');
+      consentId: S.consent_family_access.id, initialPassword: 'Rodnye-2026-demo' }), 201);
+    fam = await login(app, 'family@tura.test', 'Rodnye-2026-demo');
     const list = expectOk(await fam.get('/family/patients'));
     expect(list).toHaveLength(1);
     const v = expectOk(await fam.get(`/family/patients/${S.patient.id}`));

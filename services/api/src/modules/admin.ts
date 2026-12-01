@@ -8,6 +8,7 @@ import { hashPassword, revokeAllUserSessions } from '../core/auth.js';
 import { badRequest, hidden } from '../core/errors.js';
 import { periodMetrics, stateMetrics, cac, ltv, conversions } from './analytics.js';
 import { assertOrgBranch } from '../core/guards.js';
+import { checkPassword } from '../core/crypto.js';
 
 export async function adminRoutes(app: FastifyInstance) {
   const db = getPool();
@@ -81,7 +82,8 @@ export async function adminRoutes(app: FastifyInstance) {
   app.put('/admin/settings/:key', async (req) => {
     const c = auth(req); requirePerm(c, 'settings.manage');
     const { key } = req.params as { key: string };
-    const allowed = ['matching.weights', 'finance.default_payout_model', 'ui.locales', 'marketplace.offer_top_n'];
+    const allowed = ['matching.weights', 'finance.default_payout_model', 'ui.locales', 'marketplace.offer_top_n', 'security.mfa_required_for_privileged'];
+    if (key === 'security.mfa_required_for_privileged' && !c.roles.includes('owner')) throw badRequest('only owner can change MFA policy');
     if (!allowed.includes(key)) throw badRequest('unknown setting');
     const b = parse(z.object({ value: z.any() }), req.body);
     if (key === 'matching.weights') {
@@ -121,7 +123,8 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.post('/admin/users', async (req, reply) => {
     const c = auth(req); requirePerm(c, 'users.manage');
-    const b = parse(z.object({ fullName: z.string().min(1), email: z.string().email(), password: z.string().min(10), roles: z.array(z.object({ role: z.string(), branchId: z.string().uuid().optional(), validUntil: z.string().datetime().optional() })).min(1) }), req.body);
+    const b = parse(z.object({ fullName: z.string().min(1), email: z.string().email(), password: z.string().min(1).max(200), roles: z.array(z.object({ role: z.string(), branchId: z.string().uuid().optional(), validUntil: z.string().datetime().optional() })).min(1) }), req.body);
+    const pwErr = checkPassword(b.password, b.email); if (pwErr) throw badRequest(pwErr);
     for (const r of b.roles) {
       if (!ROLE_MATRIX[r.role]) throw badRequest(`unknown role ${r.role}`);
       // Only the owner may grant owner/super_admin.
@@ -129,7 +132,7 @@ export async function adminRoutes(app: FastifyInstance) {
       await assertOrgBranch(db, c, r.branchId);
     }
     const u = await tx(async (t) => {
-      const u = await one(t, `insert into users(organization_id, email, full_name, password_hash) values ($1,$2,$3,$4) returning id, email, full_name`, [c.orgId, b.email, b.fullName, await hashPassword(b.password)]);
+      const u = await one(t, `insert into users(organization_id, email, full_name, password_hash, must_change_password) values ($1,$2,$3,$4,true) returning id, email, full_name`, [c.orgId, b.email, b.fullName, await hashPassword(b.password)]);
       for (const r of b.roles) await q(t, `insert into user_roles(user_id, role_code, branch_id, valid_until, granted_by) values ($1,$2,$3,$4,$5)`, [u.id, r.role, r.branchId ?? null, r.validUntil ?? null, c.userId]);
       await audit(t, c, 'user.create', 'user', u.id, { details: { roles: b.roles } });
       return u;

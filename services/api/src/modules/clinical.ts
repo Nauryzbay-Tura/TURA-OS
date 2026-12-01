@@ -10,6 +10,7 @@ import { moveLead } from './crm.js';
 import { fmtKzt } from '../core/money.js';
 import { assertOrgUser, nextInvoiceNumber, idempotent } from '../core/guards.js';
 import { resolvePlan } from './compensation.js';
+import { checkPassword } from '../core/crypto.js';
 import { assertPeriodOpen } from './periods.js';
 
 // ── Assessment template schema & scoring ──
@@ -94,7 +95,8 @@ export async function clinicalRoutes(app: FastifyInstance) {
     const c = auth(req); requirePerm(c, 'patient.write');
     const { id } = req.params as { id: string };
     await assertPatientAccess(db, c, id, 'identity');
-    const b = parse(z.object({ fullName: z.string().min(1), email: z.string().email(), relation: z.string().min(1), consentId: z.string().uuid(), initialPassword: z.string().min(10) }), req.body);
+    const b = parse(z.object({ fullName: z.string().min(1), email: z.string().email(), relation: z.string().min(1), consentId: z.string().uuid(), initialPassword: z.string().min(1).max(200) }), req.body);
+    const pwErr = checkPassword(b.initialPassword, b.email); if (pwErr) throw badRequest(pwErr);
     const cs = await one(db, `select * from consents where id=$1 and patient_id=$2 and kind='family_access' and revoked_at is null`, [b.consentId, id]);
     if (!cs) throw badRequest('Нужно действующее согласие family_access');
     const r = await tx(async (t) => {
@@ -104,7 +106,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
       // A-01: never link an account from another organisation or a staff account as "family".
       if (u && (u.organization_id !== c.orgId || u.is_staff)) throw conflict('Этот email уже используется другой учётной записью');
       if (!u) {
-        u = await one(t, `insert into users(organization_id, email, full_name, password_hash) values ($1,$2,$3,$4) returning id`,
+        u = await one(t, `insert into users(organization_id, email, full_name, password_hash, must_change_password) values ($1,$2,$3,$4,true) returning id`,
           [c.orgId, b.email, b.fullName, await hashPassword(b.initialPassword)]);
         await q(t, `insert into user_roles(user_id, role_code, granted_by) values ($1,'family_member',$2)`, [u.id, c.userId]);
       }

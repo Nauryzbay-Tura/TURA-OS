@@ -37,6 +37,7 @@ beforeAll(async () => {
   const db = getPool();
   const b = await seedOrg(db, 'Другая организация (синтетика)');
   orgB = b;
+  await q(db, `update settings set value='false' where organization_id=$1 and key='security.mfa_required_for_privileged'`, [b.org.id]);
   await createUser(db, b.org.id, 'owner@other.test', 'Владелец B', ['owner']);
   await createUser(db, b.org.id, 'manager@other.test', 'Менеджер B', ['sales_manager']);
   [bOwner, bMgr] = await Promise.all([login(app, 'owner@other.test'), login(app, 'manager@other.test')]);
