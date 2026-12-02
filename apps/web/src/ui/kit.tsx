@@ -46,11 +46,12 @@ export function Drawer({ open, onClose, title, children }: { open: boolean; onCl
 // ── Toasts & dialogs (replace alert/confirm/prompt) ──
 type Toast = { id: number; text: string; kind: 'ok' | 'err' | '' };
 const Ctx = createContext<{ toast: (t: string, k?: Toast['kind']) => void; ask: (title: string, opts?: { placeholder?: string; required?: boolean; confirmText?: string; cancelText?: string }) => Promise<string | null> }>({ toast: () => {}, ask: async () => null });
+let toastSeq = 0;
 export function UiProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [dlg, setDlg] = useState<{ title: string; placeholder?: string; required?: boolean; confirmText?: string; cancelText?: string; resolve: (v: string | null) => void } | null>(null);
   const [val, setVal] = useState('');
-  const toast = useCallback((text: string, kind: Toast['kind'] = '') => { const id = Date.now() + Math.random(); setToasts((t) => [...t, { id, text, kind }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200); }, []);
+  const toast = useCallback((text: string, kind: Toast['kind'] = '') => { const id = ++toastSeq; setToasts((t) => [...t, { id, text, kind }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200); }, []);
   const ask = useCallback((title: string, opts: any = {}) => new Promise<string | null>((resolve) => { setVal(''); setDlg({ title, ...opts, resolve }); }), []);
   const v = useMemo(() => ({ toast, ask }), [toast, ask]);
   return <Ctx.Provider value={v}>{children}

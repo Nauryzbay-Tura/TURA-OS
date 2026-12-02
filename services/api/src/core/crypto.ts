@@ -21,8 +21,10 @@ export function encrypt(plain: string): string {
 export function decrypt(blob: string): string {
   const [v, iv, tag, data] = blob.split('.');
   if (v !== 'v1') throw new Error('unknown ciphertext version');
-  const d = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'));
-  d.setAuthTag(Buffer.from(tag, 'base64'));
+  const t = Buffer.from(tag, 'base64');
+  if (t.length !== 16) throw new Error('invalid auth tag');
+  const d = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'), { authTagLength: 16 });
+  d.setAuthTag(t);
   return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
 }
 
@@ -71,9 +73,12 @@ export function checkPassword(pw: string, email?: string): string | null {
   if (pw.length > 200) return 'Слишком длинный пароль';
   const low = pw.toLowerCase();
   if (COMMON.some((c) => low.includes(c) && low.split(c).join('').length < 6)) return 'Пароль слишком простой';
+  // Input length is capped at 200 above; these regexes are linear — not a ReDoS vector.
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
   if (/^(.)\1+$/.test(pw)) return 'Пароль слишком простой';
   const local = email?.split('@')[0]?.toLowerCase();
   if (local && local.length >= 3 && low.includes(local)) return 'Пароль не должен содержать имя учётной записи';
+  // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
   const classes = [/[a-zа-яё]/, /[A-ZА-ЯЁ]/, /\d/, /[^\wа-яё]/i].filter((r) => r.test(pw)).length;
   if (classes < 2) return 'Используйте хотя бы два типа символов (буквы, цифры, знаки)';
   return null;

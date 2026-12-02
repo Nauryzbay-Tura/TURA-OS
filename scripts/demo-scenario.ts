@@ -69,6 +69,11 @@ const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOStrin
   const p2 = await mgr.post(`/crm/leads/${l2.id}/patient`, { fullName: 'Сауле Ахметовна (синтетика)' });
   const c2 = await mgr.post(`/patients/${p2.id}/courses`, { serviceCode: 'course_lead_10', discountMinor: 1_000_000 });
   await mgr.post(`/invoices/${c2.invoice.id}/payments`, { amountMinor: 11_500_000, method: 'kaspi_pay', externalRef: 'SYNTH-DEMO-2' });
+  // Documents: rehab plan approved and visible to the family (PDF/DOCX export in the UI)
+  for (const kind of ['rehab_plan', 'family_recommendations']) {
+    const dd = await doc.post(`/patients/${p.id}/documents/generate`, { kind }).catch(() => null);
+    if (dd?.id) await doc.post(`/documents/${dd.id}/approve`, { visibleToFamily: true });
+  }
   // P2/P3 extras: compensation plan, budget, travel matrix, time off, supervision, family feedback, partner CRM
   const own = await login('owner@tura.test');
   await fin.post('/finance/compensation-plans', { model: 'per_session', amountMinor: 900_000, validFrom: day(-60), serviceCode: 'course_instructor_10', note: 'Базовая ставка (синтетика)' }).catch(() => {});

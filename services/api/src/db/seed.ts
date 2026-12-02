@@ -9,7 +9,9 @@ import { kzt } from '../core/money.js';
 import { DEFAULT_CATEGORIES } from '../modules/marketplace/report.js';
 
 /** ALL DATA HERE IS SYNTHETIC. Never put real patient data in seeds or fixtures (§22). */
-export const DEMO_PASSWORD = 'tura-demo-2026';
+// Synthetic demo stand only (documented in README). Override with TURA_DEMO_PASSWORD.
+// nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password
+export const DEMO_PASSWORD = process.env.TURA_DEMO_PASSWORD || 'tura-demo-2026';
 
 export async function seedReference(db: Db) {
   for (const [code, r] of Object.entries(ROLE_MATRIX)) {

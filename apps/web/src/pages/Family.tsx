@@ -94,7 +94,7 @@ function Docs({ x }: { x: any }) {
   const { t } = useT(); const ui = useUi();
   return <>
     <Card title={t('documents')}>{!x.documents.length ? <Empty text={t('noData')} icon="file" /> : x.documents.map((doc: any) => <div key={doc.id} className="list-item"><Icon n="file" /><div style={{ flex: 1 }}>{doc.title}<div className="small muted">{d(doc.approved_at)}</div></div>
-      <button className="sm" onClick={async () => { try { await download(`/api/v1/family/documents/${doc.id}/export?format=pdf`, `${doc.title}.pdf`); } catch (e) { ui.toast(errText(e), 'err'); } }}><Icon n="download" s={14} />PDF</button></div>)}</Card>
+      <button className="sm" onClick={async () => { try { await download(`/family/documents/${doc.id}/export?format=pdf`, `${doc.title}.pdf`); } catch (e) { ui.toast(errText(e), 'err'); } }}><Icon n="download" s={14} />PDF</button></div>)}</Card>
     <Card title="Счета">{!x.invoices.length ? <Empty text={t('noData')} /> : x.invoices.map((i: any) => <div key={i.number} className="list-item"><div style={{ flex: 1 }}>№ {i.number}<div className="small muted">{d(i.issued_at)}</div></div><div style={{ textAlign: 'right' }}><b className="num">{kzt(Number(i.amount_minor))}</b><div className="small muted">{t('paid')}: {kzt(Number(i.paid_minor))}</div></div></div>)}</Card>
     <p className="small muted">Документы подтверждены внутри TURA и не являются электронной цифровой подписью (ЭЦП).</p>
   </>;

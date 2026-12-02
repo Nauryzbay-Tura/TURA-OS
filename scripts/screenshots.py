@@ -27,6 +27,8 @@ async def login(ctx, email, issues):
     await p.goto(B + '/')
     await p.fill('input[autocomplete=username]', email); await p.fill('input[type=password]', CHANGED.get(email, PW))
     await p.click('button.primary'); await p.wait_for_timeout(1200)
+    if email not in CHANGED and await p.query_selector('input[autocomplete=username]'):  # password already changed in an earlier run
+        CHANGED[email] = NEWPW[0]; await p.fill('input[type=password]', NEWPW[0]); await p.click('button.primary'); await p.wait_for_timeout(1200)
     if await p.query_selector('text=Смените временный пароль'):  # staff-created family account: first-login password change
         pws = await p.query_selector_all('input[type=password]')
         await pws[0].fill(PW); await pws[1].fill(NEWPW[0]); await pws[2].fill(NEWPW[0])

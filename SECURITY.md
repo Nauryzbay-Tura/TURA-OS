@@ -41,6 +41,8 @@
 | Бэкап + автоматическая проверка восстановления (CI) | `scripts/*.sh`, `deploy/windows/*.ps1` |
 | CI: pnpm audit (high), semgrep (OSS + 5 своих правил), gitleaks, smoke-тест Docker | `.github/workflows/ci.yml`, `.semgrep/tura.yml` |
 | Передача документов направившему врачу — только при согласии `referrer_sharing`; коммерческие соглашения — только после отметки юридической проверки владельцем | `connect-crm.ts`, миграция 0007 |
+| Content-Security-Policy (только свой origin, без inline-скриптов, запрет встраивания), HSTS в production за HTTPS | `app.ts` |
+| AES-256-GCM с фиксированной длиной тега 16 байт | `core/crypto.ts` |
 | Политика хранения данных | `docs/DATA_RETENTION.md` |
 
 ## Не реализовано (блокеры для production)

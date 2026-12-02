@@ -37,7 +37,8 @@ export async function download(url: string, filename?: string) {
   const res = await fetch('/api/v1' + url, { credentials: 'same-origin' });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
   const blob = await res.blob();
-  const name = filename ?? /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'tura-document';
+  const cd = res.headers.get('content-disposition') ?? '';
+  const name = filename ?? (cd.includes('filename="') ? cd.split('filename="')[1].split('"')[0] : 'tura-document');
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
