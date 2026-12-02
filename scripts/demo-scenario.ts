@@ -54,7 +54,10 @@ const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOStrin
   await doc.post(`/assignments/${asg.id}/confirm`);
   const sessions = await i1.get('/pro/sessions');
   const past = sessions.filter((s: any) => new Date(s.scheduled_start) < new Date());
-  for (const s of past) await i1.put(`/pro/sessions/${s.id}/report`, { interventions: 'Трансферы, ходьба с опорой 3×10 м, PNF правой руки', patientResponse: 'Переносит удовлетворительно, к концу занятия утомление', assistanceLevel: 'moderate', safetyNotes: 'АД 145/85 до, 150/88 после', familyRecommendations: 'Ежедневно: вставание со стула 3×5 под присмотром', submit: true });
+  for (const [k, s] of past.entries()) await i1.put(`/pro/sessions/${s.id}/report`, {
+    structured: { items: [{ category: 'transfers', minutes: 15, reps: 10, assistance: k < 2 ? 'moderate' : 'minimal' }, { category: 'gait', minutes: 20, distanceM: 30 + k * 10, assistance: 'moderate' }, { category: 'upper_limb', minutes: 15, reps: 20, assistance: 'minimal' }],
+      aids: ['quad_cane'], tolerance: 'moderate', fatigue: 5, bpBefore: { sys: 142 + k, dia: 84 }, bpAfter: { sys: 148 + k, dia: 86 }, hr: 82, spo2: 96, complaints: ['weakness'], painScore: 2 },
+    observations: 'Переносит удовлетворительно, к концу занятия утомление', familyRecommendations: 'Ежедневно: вставание со стула 3×5 под присмотром', submit: true });
   const pend = await sup.get('/sessions/pending-confirmation');
   for (const s of pend.slice(0, Math.max(0, pend.length - 1))) await sup.post(`/sessions/${s.id}/confirm`);
   await mgr.post(`/patients/${p.id}/family`, { fullName: 'Дочь пациента (синтетика)', email: 'family@tura.test', relation: 'дочь', consentId: (await mgr.get(`/patients/${p.id}`)).consents.find((c: any) => c.kind === 'family_access').id, initialPassword: PW });
@@ -66,5 +69,22 @@ const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOStrin
   const p2 = await mgr.post(`/crm/leads/${l2.id}/patient`, { fullName: 'Сауле Ахметовна (синтетика)' });
   const c2 = await mgr.post(`/patients/${p2.id}/courses`, { serviceCode: 'course_lead_10', discountMinor: 1_000_000 });
   await mgr.post(`/invoices/${c2.invoice.id}/payments`, { amountMinor: 11_500_000, method: 'kaspi_pay', externalRef: 'SYNTH-DEMO-2' });
+  // P2/P3 extras: compensation plan, budget, travel matrix, time off, supervision, family feedback, partner CRM
+  const own = await login('owner@tura.test');
+  await fin.post('/finance/compensation-plans', { model: 'per_session', amountMinor: 900_000, validFrom: day(-60), serviceCode: 'course_instructor_10', note: 'Базовая ставка (синтетика)' }).catch(() => {});
+  const ym = day(0).slice(0, 7);
+  for (const [metric, planned] of [['earned_revenue', 300_000_000], ['cash_in', 280_000_000], ['opex', 60_000_000], ['new_paying_patients', 8]] as const) await own.put('/finance/budgets', { period: ym, metric, planned });
+  await mgr.put('/dispatch/travel-matrix', { rows: [{ from: 'Есиль', to: 'Сарыарка', minutes: 35 }, { from: 'Есиль', to: 'Алматы', minutes: 30 }, { from: 'Сарыарка', to: 'Байконур', minutes: 25 }] }).catch(() => {});
+  const sp2 = (await own.get('/specialists')).find((x: any) => x.full_name.includes('Ержан'));
+  if (sp2) await own.post(`/dispatch/specialists/${sp2.id}/time-off`, { kind: 'training', startsAt: `${day(3)}T00:00:00+05:00`, endsAt: `${day(4)}T23:59:00+05:00`, note: 'Курс PNF (синтетика)' }).catch(() => {});
+  await i1.post('/pro/supervision', { patientId: p.id, question: 'После занятия усиливается спастичность в кисти — снижать нагрузку или менять упражнения? (синтетика)' });
+  const fam = await login('family@tura.test');
+  await fam.post(`/family/patients/${p.id}/feedback`, { rating: 5, text: 'Видим, что папа увереннее встаёт (синтетика)' });
+  const partners = await own.get('/partners');
+  const md = partners.find((x: any) => x.referral_code === 'MD-DEMO01');
+  if (md) {
+    await own.post(`/partners/${md.id}/interactions`, { kind: 'meeting', summary: 'Презентация программы домашней реабилитации, обсудили критерии направления (синтетика)', nextStep: 'Передать памятку для пациентов', nextStepAt: `${day(5)}T10:00:00+05:00` });
+    await own.post(`/partners/${md.id}/agreements`, { kind: 'information_exchange', number: 'ИО-01', startsOn: day(-20), terms: 'Обмен информацией о пациентах только с их согласия (синтетика)' });
+  }
   console.log(`demo ready: ${past.length} sessions reported; open ${BASE}`);
 })().catch((e) => { console.error(e); process.exit(1); });

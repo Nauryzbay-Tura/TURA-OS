@@ -1,5 +1,5 @@
 /** TURA OS component kit: icons, feedback states, tables, charts, overlays. No external UI dependencies. */
-import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 // ── Icons (24×24 stroke, currentColor) ──
 const P: Record<string, string> = {
@@ -89,7 +89,9 @@ const COLORS = ['#1f3b00', '#7fa64a', '#c8a45c', '#22578f', '#b3261e', '#6d5410'
 const niceMax = (v: number) => { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); return Math.ceil(v / p) * p; };
 export interface Series { name: string; values: (number | null)[]; color?: string; dashed?: boolean }
 export function LineChart({ labels, series, height = 220, format = (v: number) => String(v), bars = false }: { labels: string[]; series: Series[]; height?: number; format?: (v: number) => string; bars?: boolean }) {
-  const W = 760, H = height, L = 64, R = 12, T = 12, B = 28;
+  const ref = useRef<HTMLDivElement>(null); const [cw, setCw] = useState(760);
+  useEffect(() => { const el = ref.current; if (!el || typeof ResizeObserver === 'undefined') return; const ro = new ResizeObserver(([e]) => setCw(Math.max(280, Math.round(e.contentRect.width)))); ro.observe(el); return () => ro.disconnect(); }, []);
+  const W = cw, H = height, L = 64, R = 12, T = 12, B = 28;
   const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   const max = niceMax(Math.max(0, ...all)), min = Math.min(0, ...all);
   const lo = min < 0 ? -niceMax(-min) : 0;
@@ -97,10 +99,11 @@ export function LineChart({ labels, series, height = 220, format = (v: number) =
   const y = (v: number) => T + ((max - v) * (H - T - B)) / (max - lo || 1);
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => lo + t * (max - lo));
   const bw = Math.max(4, ((W - L - R) / Math.max(1, labels.length)) / (series.length + 1));
-  return <div><svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img"><title>{series.map((s) => s.name).join(', ')}</title>
+  const step = Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor((W - L) / 70))));
+  return <div ref={ref}><svg className="chart" viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img"><title>{series.map((s) => s.name).join(', ')}</title>
     {ticks.map((t, i) => <g key={i}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#e6ece2" /><text x={L - 6} y={y(t) + 4} textAnchor="end">{format(t)}</text></g>)}
     {lo < 0 && <line x1={L} x2={W - R} y1={y(0)} y2={y(0)} stroke="#9aa69c" />}
-    {labels.map((l, i) => (labels.length <= 12 || i % Math.ceil(labels.length / 12) === 0) && <text key={i} x={bars ? L + (i + 0.5) * ((W - L - R) / labels.length) : x(i)} y={H - 8} textAnchor="middle">{l}</text>)}
+    {labels.map((l, i) => i % step === 0 && <text key={i} x={bars ? L + (i + 0.5) * ((W - L - R) / labels.length) : x(i)} y={H - 8} textAnchor="middle">{l}</text>)}
     {series.map((s, si) => bars
       ? s.values.map((v, i) => v === null ? null : <rect key={si + '-' + i} x={L + i * ((W - L - R) / labels.length) + (si + 0.5) * bw} y={Math.min(y(v), y(0))} width={bw * 0.9} height={Math.abs(y(v) - y(0))} fill={s.color ?? COLORS[si % COLORS.length]} rx="2"><title>{`${s.name}: ${format(v)}`}</title></rect>)
       : <g key={si}><polyline fill="none" stroke={s.color ?? COLORS[si % COLORS.length]} strokeWidth="2.4" strokeDasharray={s.dashed ? '6 5' : undefined} points={s.values.map((v, i) => (v === null ? null : `${x(i)},${y(v)}`)).filter(Boolean).join(' ')} />

@@ -16,7 +16,7 @@ const DUMMY_HASH = 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86);
 const GENERIC = 'Неверный email или пароль';
 
 function setCookie(reply: FastifyReply, token: string, maxAgeSec: number) {
-  reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'strict', path: '/', secure: process.env.NODE_ENV === 'production', maxAge: maxAgeSec });
+  reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'strict', path: '/', secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production', maxAge: maxAgeSec });
 }
 
 async function consumeSecondFactor(userId: string, code: string): Promise<'totp' | 'recovery' | null> {

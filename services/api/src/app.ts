@@ -83,7 +83,8 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
     return reply.status(500).send({ error: 'internal' });
   });
 
-  app.get('/api/health', async () => ({ ok: true, service: 'tura-os-api', version: '0.1.0' }));
+  app.get('/api/v1/health', async () => ({ ok: true, service: 'tura-os-api', version: '0.2.0' }));
+  app.get('/api/health', async () => ({ ok: true, service: 'tura-os-api', version: '0.2.0' }));
 
   await app.register(authRoutes, { prefix: '/api/v1' });
   await app.register(crmRoutes, { prefix: '/api/v1' });

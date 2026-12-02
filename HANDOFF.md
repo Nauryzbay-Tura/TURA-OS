@@ -1,11 +1,13 @@
 # HANDOFF — как продолжить работу без повторного аудита
 
-1. Прочитай `PROJECT_STATE.md` (что реально работает) и `TASKS.md` (что дальше). Аудит активов — `docs/ARCHITECTURE.md §1`.
-2. Подними окружение: PostgreSQL 16 → `pnpm install` → `pnpm --filter @tura/web build` → `pnpm db:seed` → `pnpm dev:api`.
-3. Перед любым изменением: `pnpm test` должен быть зелёным (29 тестов). После изменения — снова.
-4. Схема БД меняется только новой миграцией `migrations/000N_*.sql` (старые не редактировать).
-5. Новый эндпоинт: zod-валидация → `auth(req)` → `requirePerm` → `assertPatientAccess` для данных пациента → `audit(...)` для изменений и чтения медданных.
-6. Деньги — только тиыны (`core/money.ts`). Медданные — не в localStorage, не в логи, не во внешние AI без согласованной политики.
-7. После работы: обнови `PROJECT_STATE.md`, `TASKS.md`, `CHANGELOG.md`; при архитектурном решении — ADR в `DECISIONS.md`.
+1. Прочитай `PROJECT_STATE.md` (что реально работает, блокеры) и `TASKS.md` (план v0.3.0). Аудит — `AUDIT_V0.1.0.md`; метрики — `docs/METRICS.md`; стенд — `docs/TEST_STAND.md`.
+2. Окружение: PostgreSQL 16 → `pnpm install` → `pnpm --filter @tura/web build` → `pnpm db:seed` → `pnpm dev:api` → по желанию `npx tsx scripts/demo-scenario.ts`. Или Docker: `docker compose up -d --build`.
+3. Перед изменением и после: `pnpm typecheck && pnpm test` (100 тестов, база `tura_test`).
+4. Схема БД — только новой миграцией `migrations/000N_*.sql` (сейчас 0007). Старые не редактировать.
+5. Новый эндпоинт: zod → `auth(req)` → `requirePerm` → `assertPatientAccess`/`assertOrgUser` → `idempotent` для создающих операций → `audit(...)`.
+6. Деньги — только тиыны (`core/money.ts`). Метрика — сначала определение в `docs/METRICS.md`, затем код и тест с ручным расчётом.
+7. UI: компоненты `apps/web/src/ui/kit.tsx`, стили-токены `ui.css`, строки RU/KK — `i18n.ts`. Никаких `alert/prompt/confirm` — `useUi().ask/toast`. Медданные не в localStorage.
+8. Скриншоты: запустить сервер с демо-данными → `python3 scripts/screenshots.py http://127.0.0.1:8080 docs/screenshots` (проверяет ошибки JS/API и переполнение).
+9. После работы: `PROJECT_STATE.md`, `TASKS.md`, `CHANGELOG.md`; архитектурные решения — ADR в `DECISIONS.md`.
 
-Последняя сессия (2026-12-01, Claude): создан репозиторий, ядро и MVP-сценарий. Следующее незаблокированное: T-03 MFA, T-04 PDF/DOCX, T-05 профиль специалиста.
+Последняя сессия (2026-12-02, Claude): выпущен v0.2.0. Следующее незаблокированное: T-30 (CI), T-32 (офлайн Pro), T-37 (шифрование полей).
