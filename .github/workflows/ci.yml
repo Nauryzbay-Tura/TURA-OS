@@ -25,7 +25,11 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/tura_test
           PGADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
-        run: sudo apt-get install -y postgresql-client >/dev/null && ./scripts/verify-restore.sh
+        run: |
+          # client must match the server major version (16), otherwise pg_dump 17 emits settings PG16 rejects
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y postgresql-client-16 >/dev/null
+          PATH=/usr/lib/postgresql/16/bin:$PATH ./scripts/verify-restore.sh
 
   dependencies:
     runs-on: ubuntu-latest
