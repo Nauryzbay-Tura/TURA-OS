@@ -8,3 +8,6 @@ coverage
 .pgdata
 storage
 backups
+test-results/
+e2e-report/
+playwright-report/

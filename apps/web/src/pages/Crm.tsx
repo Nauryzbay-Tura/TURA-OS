@@ -77,7 +77,7 @@ function LeadDrawer({ id, stages, me, onClose }: { id: string; stages: any[]; me
 
       <h3>Консультация</h3>
       {l.consultations.map((c: any) => <div key={c.id} className="small">{dt(c.scheduled_at)} · {c.physician_name} · <span className="badge">{c.status}</span></div>)}
-      {canWrite && <div className="row"><select value={cons.physicianId} onChange={(e) => setCons({ ...cons, physicianId: e.target.value })} style={{ flex: 1 }}><option value="">Врач…</option>{(physicians ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select>
+      {canWrite && <div className="row"><select aria-label="Врач для консультации" value={cons.physicianId} onChange={(e) => setCons({ ...cons, physicianId: e.target.value })} style={{ flex: 1 }}><option value="">Врач…</option>{(physicians ?? []).map((p: any) => <option key={p.id} value={p.id}>{p.full_name}</option>)}</select>
         <input type="datetime-local" value={cons.at} onChange={(e) => setCons({ ...cons, at: e.target.value })} style={{ flex: 1 }} />
         <button disabled={!cons.physicianId || !cons.at} onClick={() => act(() => api.post(`/crm/leads/${id}/consultations`, { physicianId: cons.physicianId, scheduledAt: new Date(cons.at).toISOString() }), 'Консультация назначена')}>Назначить</button></div>}
 

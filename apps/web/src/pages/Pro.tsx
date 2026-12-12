@@ -153,14 +153,14 @@ function ProProfile({ me, onLogout }: { me: Me; onLogout: () => void }) {
 function RequestCompetency({ catalog, spId, onDone }: { catalog: any[]; spId: string; onDone: () => void }) {
   const [c, setC] = useState(''); const ui = useUi();
   if (!catalog.length) return null;
-  return <div className="row" style={{ marginTop: 8 }}><select value={c} onChange={(e) => setC(e.target.value)} style={{ flex: 1 }}><option value="">Запросить подтверждение компетенции…</option>{catalog.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>
+  return <div className="row" style={{ marginTop: 8 }}><select aria-label="Компетенция" value={c} onChange={(e) => setC(e.target.value)} style={{ flex: 1 }}><option value="">Запросить подтверждение компетенции…</option>{catalog.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>
     <button disabled={!c} onClick={async () => { try { await api.post(`/specialists/${spId}/competencies/request`, { code: c }); ui.toast('Запрос отправлен медицинскому руководителю', 'ok'); setC(''); onDone(); } catch (e) { ui.toast(errText(e), 'err'); } }}>Запросить</button></div>;
 }
 
 function TimeOff({ spId, onDone }: { spId: string; onDone: () => void }) {
   const [f, setF] = useState({ kind: 'day_off', from: '', to: '' }); const ui = useUi();
   return <div className="grid g2" style={{ marginTop: 8 }}>
-    <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="day_off">Выходной</option><option value="vacation">Отпуск</option><option value="sick">Больничный</option><option value="training">Обучение</option><option value="restriction">Ограничение</option></select>
+    <select aria-label="Вид отсутствия" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="day_off">Выходной</option><option value="vacation">Отпуск</option><option value="sick">Больничный</option><option value="training">Обучение</option><option value="restriction">Ограничение</option></select>
     <span />
     <input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} aria-label="С" /><input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} aria-label="По" />
     <button disabled={!f.from || !f.to} onClick={async () => { try { const r = await api.post(`/dispatch/specialists/${spId}/time-off`, { kind: f.kind, startsAt: `${f.from}T00:00:00+05:00`, endsAt: `${f.to}T23:59:00+05:00` }); ui.toast(r.affectedSessions.length ? `Добавлено. Затронуто визитов: ${r.affectedSessions.length} — координатор перенесёт их` : 'Добавлено', 'ok'); onDone(); } catch (e) { ui.toast(errText(e), 'err'); } }}>Добавить</button>

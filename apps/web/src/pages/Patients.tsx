@@ -41,7 +41,7 @@ function Overview({ p, me, reload }: { p: any; me: Me; reload: () => void }) {
     <div className="card"><h2>Согласия</h2>{err && <div className="alert err" role="alert">{err}</div>}
       <table><tbody>{p.consents.map((c: any) => <tr key={c.id}><td>{labels[c.kind]}</td><td className="small">{c.granted_by_name}, {d(c.granted_at)}</td>
         <td>{c.revoked_at ? <span className="badge bad">отозвано</span> : <><span className="badge ok">действует</span> <button className="danger" onClick={() => run(() => api.post(`/consents/${c.id}/revoke`))}>Отозвать</button></>}</td></tr>)}</tbody></table>
-      <div className="row" style={{ marginTop: 10 }}><select value={kind} onChange={(e) => setKind(e.target.value)} style={{ flex: 2 }}>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select>
+      <div className="row" style={{ marginTop: 10 }}><select aria-label="Вид согласия" value={kind} onChange={(e) => setKind(e.target.value)} style={{ flex: 2 }}>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select>
         <input placeholder="Кем дано (ФИО)" value={by} onChange={(e) => setBy(e.target.value)} style={{ flex: 2 }} />
         <button disabled={!by} onClick={() => run(() => api.post(`/patients/${p.id}/consents`, { kind, grantedByName: by }))}>Зафиксировать</button></div>
     </div>
@@ -85,9 +85,9 @@ function Clinical({ id, me, courses, partnerId }: { id: string; me: Me; courses:
             <td>{a.status === 'signed' ? <span className="badge ok">подписано</span> : can('clinical.sign') ? <button onClick={() => run(() => api.post(`/assessments/${a.id}/sign`))}>Подписать</button> : <span className="badge warn">черновик</span>}</td></tr>)}
         </tbody></table>
         {can('clinical.write') && <><h3>Новая оценка</h3>
-          <div className="grid g3"><select value={tpl} onChange={(e) => { setTpl(e.target.value); setVals({}); }}>{(templates ?? []).map((x: any) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>
-            <select value={kind} onChange={(e) => setKind(e.target.value)}><option value="baseline">исходная</option><option value="interim">промежуточная</option><option value="reassessment">переоценка</option></select>
-            <select value={courseId} onChange={(e) => setCourseId(e.target.value)}><option value="">без курса</option>{courses.map((co: any) => <option key={co.id} value={co.id}>{co.service_name} · {d(co.created_at)}</option>)}</select></div>
+          <div className="grid g3"><select aria-label="Шкала" value={tpl} onChange={(e) => { setTpl(e.target.value); setVals({}); }}>{(templates ?? []).map((x: any) => <option key={x.code} value={x.code}>{x.name}</option>)}</select>
+            <select aria-label="Вид оценки" value={kind} onChange={(e) => setKind(e.target.value)}><option value="baseline">исходная</option><option value="interim">промежуточная</option><option value="reassessment">переоценка</option></select>
+            <select aria-label="Курс" value={courseId} onChange={(e) => setCourseId(e.target.value)}><option value="">без курса</option>{courses.map((co: any) => <option key={co.id} value={co.id}>{co.service_name} · {d(co.created_at)}</option>)}</select></div>
           {t && <><p className="small muted">Лицензия: {t.license_status}. {t.license_note}</p>
             <div className="grid g2">{t.schema.fields.map((f: any) => <label key={f.key}>{f.label} ({f.min}–{f.max})<input type="number" step={f.type === 'int' ? 1 : 0.1} value={vals[f.key] ?? ''} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value === '' ? undefined : Number(e.target.value) })} /></label>)}</div>
             <button className="primary" onClick={() => run(async () => { await api.post(`/patients/${id}/assessments`, { templateCode: tpl, kind, courseId: courseId || undefined, values: vals }); setVals({}); })}>Сохранить черновик</button></>}</>}
@@ -96,9 +96,9 @@ function Clinical({ id, me, courses, partnerId }: { id: string; me: Me; courses:
     <div className="grid g2">
       <div className="card"><h2>Реабилитационные цели</h2>
         {c.goals.map((g: any) => <div key={g.id} style={{ marginBottom: 8 }}><span className="badge">{g.horizon === 'short' ? 'краткоср.' : 'долгоср.'}</span> {g.text} {g.target ? <span className="muted small">→ {g.target}</span> : null}
-          <div className="row small">{can('clinical.write') ? <select value={g.status} onChange={(e) => run(() => api.patch(`/goals/${g.id}`, { status: e.target.value, revisionReason: e.target.value === 'revised' ? prompt('Причина корректировки') ?? undefined : undefined }))} style={{ width: 200 }}>
+          <div className="row small">{can('clinical.write') ? <select aria-label="Статус цели" value={g.status} onChange={(e) => run(() => api.patch(`/goals/${g.id}`, { status: e.target.value, revisionReason: e.target.value === 'revised' ? prompt('Причина корректировки') ?? undefined : undefined }))} style={{ width: 200 }}>
             {['active', 'achieved', 'partially', 'not_achieved', 'revised'].map((s) => <option key={s}>{s}</option>)}</select> : <span className="badge">{g.status}</span>}</div></div>)}
-        {can('clinical.write') && <div className="row"><select value={goal.horizon} onChange={(e) => setGoal({ ...goal, horizon: e.target.value })} style={{ width: 130 }}><option value="short">краткосрочная</option><option value="long">долгосрочная</option></select>
+        {can('clinical.write') && <div className="row"><select aria-label="Горизонт цели" value={goal.horizon} onChange={(e) => setGoal({ ...goal, horizon: e.target.value })} style={{ width: 130 }}><option value="short">краткосрочная</option><option value="long">долгосрочная</option></select>
           <input placeholder="SMART-цель" value={goal.text} onChange={(e) => setGoal({ ...goal, text: e.target.value })} style={{ flex: 2 }} /><input placeholder="Целевой уровень" value={goal.target} onChange={(e) => setGoal({ ...goal, target: e.target.value })} style={{ flex: 1 }} />
           <button disabled={goal.text.length < 3} onClick={() => run(async () => { await api.post(`/patients/${id}/goals`, { ...goal, target: goal.target || undefined }); setGoal({ ...goal, text: '', target: '' }); })}>Добавить</button></div>}
       </div>
@@ -130,8 +130,8 @@ function Documents({ id, me, docs, courses, reload, partnerId }: any) {
   return (<div className="card"><h2>Документы</h2>{err && <div className="alert err" role="alert">{err}</div>}
     <table><tbody>{docs.map((x: any) => <tr key={x.id} className="click" onClick={async () => setOpen(await api.get(`/documents/${x.id}`))}><td>{x.title}</td><td>{d(x.created_at)}</td>
       <td>{x.status === 'approved' ? <span className="badge ok">утверждён{x.visible_to_family ? ' · виден семье' : ''}</span> : <span className="badge warn">черновик</span>}</td></tr>)}</tbody></table>
-    {me.permissions.includes('clinical.write') && <div className="row" style={{ marginTop: 8 }}><select value={kind} onChange={(e) => setKind(e.target.value)} style={{ flex: 1 }}>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select>
-      <select value={courseId} onChange={(e) => setCourseId(e.target.value)} style={{ flex: 1 }}><option value="">без курса</option>{courses.map((co: any) => <option key={co.id} value={co.id}>{co.service_name} · {d(co.created_at)}</option>)}</select>
+    {me.permissions.includes('clinical.write') && <div className="row" style={{ marginTop: 8 }}><select aria-label="Вид документа" value={kind} onChange={(e) => setKind(e.target.value)} style={{ flex: 1 }}>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select>
+      <select aria-label="Курс" value={courseId} onChange={(e) => setCourseId(e.target.value)} style={{ flex: 1 }}><option value="">без курса</option>{courses.map((co: any) => <option key={co.id} value={co.id}>{co.service_name} · {d(co.created_at)}</option>)}</select>
       <button onClick={() => run(() => api.post(`/patients/${id}/documents/generate`, { kind, courseId: courseId || undefined }))}>Сформировать черновик</button></div>}
     {open && <><div className="scrim" onClick={() => setOpen(null)} /><div className="drawer"><div className="row"><b>{open.title}</b><span className="spacer" /><button onClick={() => setOpen(null)}>✕</button></div>
       <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{open.body_md}</pre>
@@ -161,16 +161,16 @@ function Courses({ p, me, reload }: { p: any; me: Me; reload: () => void }) {
             {['active', 'reassessment'].includes(c.status) && (can('clinical.sign') || can('assignment.confirm')) && <button onClick={() => run(() => api.post(`/courses/${c.id}/complete`))}>Завершить</button>}
             {['planned', 'active'].includes(c.status) && can('course.write') && <button className="danger" onClick={async () => { const reason = await ui.ask('Отменить курс', { placeholder: 'Причина отмены', required: true, confirmText: 'Отменить курс' }); if (reason) run(() => api.post(`/courses/${c.id}/cancel`, { reason })); }}>Отменить</button>}</td></tr>)}
       </tbody></table>
-      {can('course.write') && <div className="row" style={{ marginTop: 10 }}><select value={svc} onChange={(e) => setSvc(e.target.value)} style={{ flex: 2 }}>{(services ?? []).filter((s: any) => s.kind === 'course' && s.is_active).map((s: any) => <option key={s.code} value={s.code}>{s.name} — {kzt(s.price_minor)}</option>)}</select>
+      {can('course.write') && <div className="row" style={{ marginTop: 10 }}><select aria-label="Услуга" value={svc} onChange={(e) => setSvc(e.target.value)} style={{ flex: 2 }}>{(services ?? []).filter((s: any) => s.kind === 'course' && s.is_active).map((s: any) => <option key={s.code} value={s.code}>{s.name} — {kzt(s.price_minor)}</option>)}</select>
         <input placeholder="Скидка, ₸" value={disc} onChange={(e) => setDisc(e.target.value)} style={{ width: 120 }} />
-        <select value={prev} onChange={(e) => setPrev(e.target.value)} style={{ flex: 1 }}><option value="">первичный курс</option>{p.courses.map((c: any) => <option key={c.id} value={c.id}>повтор после: {c.service_name} {d(c.created_at)}</option>)}</select>
+        <select aria-label="Предыдущий курс" value={prev} onChange={(e) => setPrev(e.target.value)} style={{ flex: 1 }}><option value="">первичный курс</option>{p.courses.map((c: any) => <option key={c.id} value={c.id}>повтор после: {c.service_name} {d(c.created_at)}</option>)}</select>
         <button className="primary" onClick={() => run(() => api.post(`/patients/${p.id}/courses`, { serviceCode: svc, discountMinor: disc ? toMinor(disc) : 0, previousCourseId: prev || undefined }))}>Создать курс и счёт</button></div>}
     </div>
     <div className="card"><h2>Счета и оплаты</h2>
       <table><thead><tr><th>Счёт</th><th className="num">Сумма</th><th className="num">Оплачено</th><th>Статус</th><th>Регистрация оплаты</th></tr></thead><tbody>
         {p.invoices.map((i: any) => <tr key={i.id}><td>{i.number}<div className="small muted">{d(i.issued_at)}</div></td><td className="num">{kzt(i.amount_minor)}</td><td className="num">{kzt(i.paid_minor)}</td><td><span className={'badge ' + (i.status === 'paid' ? 'ok' : 'warn')}>{i.status}</span></td>
           <td>{i.status !== 'paid' && can('finance.write') && <div className="row"><input placeholder="₸" style={{ width: 100 }} value={pay[i.id]?.amount ?? ''} onChange={(e) => setPay({ ...pay, [i.id]: { ...pay[i.id], amount: e.target.value } })} />
-            <select style={{ width: 140 }} value={pay[i.id]?.method ?? 'kaspi_transfer'} onChange={(e) => setPay({ ...pay, [i.id]: { ...pay[i.id], method: e.target.value } })}><option value="kaspi_transfer">Kaspi перевод</option><option value="kaspi_pay">Kaspi Pay</option><option value="cash">Наличные</option><option value="bank_transfer">Банк</option></select>
+            <select aria-label="Способ оплаты" style={{ width: 140 }} value={pay[i.id]?.method ?? 'kaspi_transfer'} onChange={(e) => setPay({ ...pay, [i.id]: { ...pay[i.id], method: e.target.value } })}><option value="kaspi_transfer">Kaspi перевод</option><option value="kaspi_pay">Kaspi Pay</option><option value="cash">Наличные</option><option value="bank_transfer">Банк</option></select>
             <button onClick={() => run(() => api.post(`/invoices/${i.id}/payments`, { amountMinor: toMinor(pay[i.id]?.amount ?? 0), method: pay[i.id]?.method ?? 'kaspi_transfer' }))}>Внести</button></div>}</td></tr>)}
       </tbody></table>
       {p.payments.length > 0 && <><h3>Платежи</h3>{p.payments.map((x: any) => <div key={x.id} className="small">{dt(x.paid_at)} · {kzt(x.amount_minor)} · {x.method} · <span className={'badge ' + (x.status === 'confirmed' ? 'ok' : x.status === 'rejected' ? 'bad' : 'warn')}>{x.status}</span></div>)}</>}

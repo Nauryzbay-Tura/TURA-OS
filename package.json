@@ -6,10 +6,15 @@
   "scripts": {
     "db:migrate": "pnpm --filter @tura/api migrate",
     "db:seed": "pnpm --filter @tura/api seed",
+    "e2e": "./e2e/run.sh",
     "dev:api": "pnpm --filter @tura/api dev",
     "dev:web": "pnpm --filter @tura/web dev",
     "build": "pnpm -r build",
     "test": "pnpm --filter @tura/api test",
     "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "1.66.0"
   }
 }

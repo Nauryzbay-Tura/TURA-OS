@@ -31,6 +31,36 @@ jobs:
           sudo apt-get install -y postgresql-client-16 >/dev/null
           PATH=/usr/lib/postgresql/16/bin:$PATH ./scripts/verify-restore.sh
 
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: tura_e2e_test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/tura_e2e_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tura/web build
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Browser e2e (desktop 1440 + mobile Pixel 7, axe critical a11y)
+        run: ./e2e/run.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          retention-days: 7
+          path: |
+            e2e-report
+            test-results
+            /tmp/tura-e2e-*.log
+
   dependencies:
     runs-on: ubuntu-latest
     steps:
