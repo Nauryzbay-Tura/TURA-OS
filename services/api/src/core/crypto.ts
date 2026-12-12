@@ -5,9 +5,9 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
  * Production refuses to start without it (see server.ts); development uses a fixed, clearly marked dev key.
  */
 /** Development/test fallback only; production refuses to start without TURA_SECRET_KEY. */
-export const DEV_FALLBACK_PASSPHRASE = 'DEV-ONLY-tura-os-insecure-key-do-not-use-in-prod';
+export const DEV_KEY = 'DEV-ONLY-tura-os-insecure-key-do-not-use-in-prod';
 function key(): Buffer {
-  const k = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_FALLBACK_PASSPHRASE);
+  const k = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_KEY);
   if (k.length < 32) throw new Error('TURA_SECRET_KEY must be set (>= 32 chars)');
   return createHash('sha256').update(k).digest();
 }

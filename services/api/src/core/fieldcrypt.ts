@@ -1,4 +1,4 @@
-import { DEV_FALLBACK_PASSPHRASE } from './crypto.js';
+import { DEV_KEY } from './crypto.js';
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 
 /**
@@ -44,7 +44,7 @@ function keys() {
   let primary: K;
   if (process.env.TURA_DATA_KEY) primary = mk(parseHexKey(process.env.TURA_DATA_KEY, 'TURA_DATA_KEY'));
   else {
-    const secret = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_FALLBACK_PASSPHRASE);
+    const secret = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_KEY);
     if (secret.length < 32) throw new Error('TURA_SECRET_KEY (>= 32 chars) or TURA_DATA_KEY must be set');
     primary = mk(Buffer.from(hkdfSync('sha256', secret, 'tura-os', 'tura-field-v1', 32)));
   }
