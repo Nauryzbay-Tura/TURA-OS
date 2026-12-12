@@ -1,3 +1,4 @@
+import { DEV_FALLBACK_PASSPHRASE } from './crypto.js';
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 
 /**
@@ -31,11 +32,11 @@ export const ENCRYPTED_COLUMNS: Record<string, string[]> = {
 type K = { kid: string; key: Buffer };
 let cache: { primary: K; all: Map<string, Buffer> } | null = null;
 
-const DEV_SECRET = 'DEV-ONLY-tura-os-insecure-key-do-not-use-in-prod';
 function mk(key: Buffer): K { return { key, kid: createHash('sha256').update(key).digest('hex').slice(0, 8) }; }
 function parseHexKey(h: string, name: string): Buffer {
-  if (!/^[0-9a-fA-F]{64}$/.test(h.trim())) throw new Error(`${name} must be 64 hex characters (32 bytes)`);
-  return Buffer.from(h.trim(), 'hex');
+  const s = h.trim(); const b = Buffer.from(s, 'hex'); // Buffer stops at the first non-hex char
+  if (s.length !== 64 || b.length !== 32) throw new Error(`${name} must be 64 hex characters (32 bytes)`);
+  return b;
 }
 
 function keys() {
@@ -43,7 +44,7 @@ function keys() {
   let primary: K;
   if (process.env.TURA_DATA_KEY) primary = mk(parseHexKey(process.env.TURA_DATA_KEY, 'TURA_DATA_KEY'));
   else {
-    const secret = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_SECRET);
+    const secret = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_FALLBACK_PASSPHRASE);
     if (secret.length < 32) throw new Error('TURA_SECRET_KEY (>= 32 chars) or TURA_DATA_KEY must be set');
     primary = mk(Buffer.from(hkdfSync('sha256', secret, 'tura-os', 'tura-field-v1', 32)));
   }
