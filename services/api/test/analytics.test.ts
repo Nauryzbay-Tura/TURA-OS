@@ -13,7 +13,8 @@ import { closePool, getPool, q } from '../src/db/index.js';
 let app: FastifyInstance; let demo: any;
 let mgr: Client, doc: Client, fin: Client, owner: Client, i1: Client, i3: Client, mk: Client;
 const K = (tenge: number) => tenge * 100;
-const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+// Calendar dates in Astana time (UTC+5), like the server; UTC dates made this test fail between 00:00 and 05:00 local time.
+const day = (offset: number) => new Date(Date.now() + 5 * 3600e3 + offset * 864e5).toISOString().slice(0, 10);
 const monday = (back: number) => { const d = new Date(Date.now() - back * 864e5); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 const FROM = day(-60), TO = day(0), Q = `from=${FROM}&to=${TO}`;
 const ids: Record<string, any> = {};

@@ -3,6 +3,7 @@
  * Internal approval in TURA OS is NOT a qualified electronic signature (ЭЦП) — stated on every document.
  */
 import { FastifyInstance, FastifyReply } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -193,7 +194,7 @@ export async function documentRoutes(app: FastifyInstance) {
       const newer = await one(t, `select 1 from documents where previous_id=$1`, [id]);
       if (newer) throw conflict('Новая версия уже создана — редактируйте последнюю');
       const n = await one(t, `insert into documents(patient_id, course_id, kind, title, body_md, author_id, version, previous_id) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
-        [d.patient_id, d.course_id, d.kind, d.title, b.bodyMd, c.userId, d.version + 1, id]);
+        [d.patient_id, d.course_id, d.kind, d.title, enc(b.bodyMd), c.userId, d.version + 1, id]);
       await audit(t, c, 'document.new_version', 'document', n.id, { patientId: d.patient_id, details: { previous: id, version: n.version } });
       return n;
     });
@@ -208,7 +209,7 @@ export async function documentRoutes(app: FastifyInstance) {
     if (!d || d.organization_id !== c.orgId) throw hidden('document');
     await assertPatientAccess(db, c, d.patient_id, 'clinical');
     if (d.status !== 'draft') throw conflict('Утверждённый документ не редактируется — создайте новую версию');
-    await q(db, `update documents set body_md=$2 where id=$1`, [id, b.bodyMd]);
+    await q(db, `update documents set body_md=$2 where id=$1`, [id, enc(b.bodyMd)]);
     await audit(db, c, 'document.edit', 'document', id, { patientId: d.patient_id });
     return { ok: true };
   });

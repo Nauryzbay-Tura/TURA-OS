@@ -4,6 +4,7 @@
  * with the patient's agreement — never automatic upselling.
  */
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { Db, getPool, q, one, tx } from '../db/index.js';
 import { auth, parse } from '../app.js';
@@ -101,7 +102,7 @@ export async function retentionRoutes(app: FastifyInstance) {
       await q(t, `insert into course_outcomes(course_id, decision, non_renewal_reason, patient_agreed, goals_note, decided_by) values ($1,$2,$3,$4,$5,$6)
                   on conflict (course_id) do update set decision=excluded.decision, non_renewal_reason=excluded.non_renewal_reason, patient_agreed=excluded.patient_agreed,
                     goals_note=excluded.goals_note, decided_by=excluded.decided_by, decided_at=now()`,
-        [id, b.decision, b.nonRenewalReason ?? null, b.patientAgreed ?? null, b.goalsNote ?? null, c.userId]);
+        [id, b.decision, b.nonRenewalReason ?? null, b.patientAgreed ?? null, enc(b.goalsNote ?? null), c.userId]);
       if (co.lead_id) await moveLead(t, c, co.lead_id, b.decision === 'next_course_recommended' ? 'next_course_recommended' : b.decision === 'self_program' ? 'long_term' : 'course_completed');
       await audit(t, c, 'retention.decision', 'course', id, { patientId: co.patient_id, details: b });
     });

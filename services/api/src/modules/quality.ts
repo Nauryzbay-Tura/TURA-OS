@@ -3,6 +3,7 @@
  * No single opaque score: each dimension is shown with its numerator, denominator and an "insufficient data" flag.
  */
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { getPool, q, one } from '../db/index.js';
 import { auth, parse } from '../app.js';
@@ -60,7 +61,7 @@ export async function qualityRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const b = parse(z.object({ answer: z.string().min(2).max(4000), close: z.boolean().default(true) }), req.body);
     const r = await q(db, `update supervision_requests set answer=$3, answered_by=$4, answered_at=now(), status=$5 where id=$1 and organization_id=$2 returning specialist_id, patient_id`,
-      [id, c.orgId, b.answer, c.userId, b.close ? 'closed' : 'answered']);
+      [id, c.orgId, enc(b.answer), c.userId, b.close ? 'closed' : 'answered']);
     if (!r.length) throw hidden('request');
     await audit(db, c, 'supervision.answer', 'supervision_request', id, { patientId: r[0].patient_id });
     return { ok: true };

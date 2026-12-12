@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "tsx src/db/migrate.ts",
     "seed": "tsx src/db/seed.ts",
+    "reencrypt": "tsx src/db/reencrypt.ts",
     "test": "vitest run"
   },
   "dependencies": {
