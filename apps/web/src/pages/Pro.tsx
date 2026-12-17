@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, d, dt, errText, kzt, time, Me } from '../api';
+import { cachedGet, cacheDel, cacheGet, cacheSet, discard, enqueue, flush, isNetworkError, localSafetyAlerts, outbox, OutboxItem, prefetch, showingCopyFrom, subscribe } from '../offline';
 import { useLoad } from '../hooks';
 import { useT } from '../i18n';
 import { Badge, BottomNav, Card, Empty, ErrorBox, Icon, Loading, ProgressBar, useUi } from '../ui/kit';
 
-/** TURA Pro — mobile-first specialist cabinet. Drafts are kept on the server only (no medical data in browser storage). */
+/** TURA Pro — mobile-first specialist cabinet. Works offline for today's visits (T-32): encrypted copies + outbox, see src/offline.ts. */
+const pget = <T = any>(u: string) => cachedGet<T>(u, () => api.get<T>(u));
 export function Pro({ me, tab = 'today', sub, onLogout }: { me: Me; tab?: string; sub?: string; onLogout: () => void }) {
   const { t } = useT();
-  const home = useLoad(() => api.get('/pro/home'), [tab]);
+  const home = useLoad(async () => {
+    const h = await pget('/pro/home');
+    if (!showingCopyFrom) { // online: keep today's and this week's visits available offline
+      const ids = [...new Set<string>([...h.today, ...h.reportsDue].map((x: any) => x.id).concat(h.week.flatMap((w: any) => w.items.map((i: any) => i.id))))].slice(0, 30);
+      prefetch(['/pro/patients', ...ids.flatMap((i) => [`/pro/sessions/${i}`, `/pro/sessions/${i}/report-config`])], (u) => api.get(u));
+    }
+    return h;
+  }, [tab]);
   if (!me.specialistId) return <div className="m-shell"><div className="m-body"><Card>Профиль специалиста не создан. Обратитесь к координатору.</Card></div></div>;
   const items = [
     { to: '/pro/today', label: t('today'), icon: 'home', badge: home.data?.reportsDue?.length || 0 },
@@ -25,8 +34,40 @@ export function Pro({ me, tab = 'today', sub, onLogout }: { me: Me; tab?: string
   else body = <Today h={home} />;
   return <div className="m-shell">
     <header className="m-head"><img src="/tura-icon.png" alt="" style={{ background: '#fff', borderRadius: 6, padding: 2 }} /><span className="t">TURA Pro</span><span className="spacer" /><span className="small" style={{ opacity: .8 }}>{me.name}</span></header>
+    <OfflineBar onSent={home.reload} />
     <div className="m-body">{body}</div>
     <BottomNav items={items} active={tab === 'session' ? '/pro/today' : `/pro/${tab}`} />
+  </div>;
+}
+
+/** Connection status, offline copy age and the outbox of actions waiting to be sent. */
+function OfflineBar({ onSent }: { onSent: () => void }) {
+  const ui = useUi();
+  const [online, setOnline] = useState(navigator.onLine);
+  const [items, setItems] = useState<OutboxItem[]>([]);
+  const [, tick] = useState(0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const refresh = () => { outbox().then(setItems).catch(() => {}); tick((n) => n + 1); };
+    const send = () => flush().then((r) => { if (r.sent) { ui.toast(`Отправлено с телефона: ${r.sent}`, 'ok'); onSent(); } }).catch(() => {});
+    const on = () => { setOnline(true); send(); }, off = () => setOnline(false);
+    addEventListener('online', on); addEventListener('offline', off);
+    const un = subscribe(refresh); refresh(); send();
+    const iv = setInterval(() => { if (navigator.onLine) send(); }, 60_000);
+    return () => { removeEventListener('online', on); removeEventListener('offline', off); un(); clearInterval(iv); };
+  }, []);
+  const pending = items.filter((i) => !i.error), failed = items.filter((i) => i.error);
+  if (online && !showingCopyFrom && !items.length) return null;
+  return <div role="status" aria-live="polite" className={'alert ' + (failed.length ? 'err' : 'warn')} style={{ margin: '8px 12px 0', borderRadius: 10 }}>
+    <Icon n={online ? 'refresh' : 'alert'} s={16} />
+    <div style={{ flex: 1 }}>
+      {!online && <div><b>Нет связи.</b> Можно работать с сегодняшними визитами — всё сохранится на телефоне в зашифрованном виде и отправится само.</div>}
+      {showingCopyFrom && <div className="small">Показана копия от {new Date(showingCopyFrom).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}.</div>}
+      {pending.length > 0 && <div className="small">Ждут отправки: {pending.length}{online ? ' — отправляем…' : ''}</div>}
+      {failed.length > 0 && <div className="small">Не принято сервером: {failed.length} — <button className="sm ghost" onClick={() => setOpen(!open)}>подробнее</button></div>}
+      {open && failed.map((f) => <div key={f.id} className="small" style={{ marginTop: 4 }}><b>{f.label}</b>: {f.error} <button className="sm ghost" onClick={async () => { if (await ui.ask(`Удалить с телефона: ${f.label}? Данные не были приняты сервером.`, { confirmText: 'Удалить' }) !== null) discard(f.id); }}>удалить</button></div>)}
+    </div>
+    {online && pending.length > 0 && <button className="sm" onClick={() => flush().then(() => onSent())}>Отправить</button>}
   </div>;
 }
 
@@ -44,7 +85,7 @@ function Today({ h }: { h: ReturnType<typeof useLoad<any>> }) {
       {!x.today.length ? <Empty text="Сегодня визитов нет" icon="calendar" /> : x.today.map((s: any) => <div key={s.id} className="list-item" onClick={() => (location.hash = `/pro/session/${s.id}`)} style={{ cursor: 'pointer' }}>
         <span className="pill-time">{time(s.scheduled_start)}</span><div style={{ flex: 1 }}><b>{s.patient_name}</b><div className="small muted">#{s.seq}/{s.sessions_planned} · {s.district ?? ''}</div></div>
         {s.status === 'completed' ? <Badge kind="ok">отчёт</Badge> : s.actual_start ? <Badge kind="info">идёт</Badge> :
-          <button className="sm primary" onClick={async (e) => { e.stopPropagation(); try { await api.post(`/dispatch/sessions/${s.id}/start`); ui.toast('Визит начат', 'ok'); h.reload(); } catch (er) { ui.toast(errText(er), 'err'); } }}><Icon n="play" s={14} />Начать</button>}</div>)}
+          <button className="sm primary" onClick={async (e) => { e.stopPropagation(); const at = new Date().toISOString(); try { await api.post(`/dispatch/sessions/${s.id}/start`, { at }); ui.toast('Визит начат', 'ok'); h.reload(); } catch (er) { if (isNetworkError(er)) { await enqueue({ method: 'POST', url: `/dispatch/sessions/${s.id}/start`, body: { at }, label: `Начало визита: ${s.patient_name}` }, `start:${s.id}`); ui.toast('Нет связи: время начала сохранено и отправится позже', 'ok'); } else ui.toast(errText(er), 'err'); } }}><Icon n="play" s={14} />Начать</button>}</div>)}
     </Card>
     {x.reportsDue.length > 0 && <Card title={`Заполнить отчёт · ${x.reportsDue.length}`}>{x.reportsDue.map((s: any) => <div key={s.id} className="list-item" onClick={() => (location.hash = `/pro/session/${s.id}`)} style={{ cursor: 'pointer' }}>
       <Icon n="file" /><div style={{ flex: 1 }}>{s.patient_name}<div className="small muted">{dt(s.scheduled_start)} · #{s.seq}</div></div>{s.report_status === 'draft' && <Badge kind="warn">черновик</Badge>}<Icon n="chevronR" /></div>)}</Card>}
@@ -61,7 +102,7 @@ function Today({ h }: { h: ReturnType<typeof useLoad<any>> }) {
 }
 
 function ProPatients() {
-  const { data, error } = useLoad(() => api.get('/pro/patients'));
+  const { data, error } = useLoad(() => pget('/pro/patients'));
   const ui = useUi();
   if (error) return <ErrorBox msg={error} />;
   if (!data) return <Loading />;
@@ -146,7 +187,7 @@ function ProProfile({ me, onLogout }: { me: Me; onLogout: () => void }) {
       <h3>Отпуска и выходные</h3>{avail.data.timeOff.map((t: any) => <div key={t.id} className="small">{d(t.starts_at)} — {d(t.ends_at)} · {t.kind}</div>)}
       <TimeOff spId={me.specialistId!} onDone={avail.reload} /></>}</Card>
     {data.clearanceHistory.length > 0 && <Card title="История аттестации">{data.clearanceHistory.map((h: any) => <div key={h.id} className="small">{d(h.at)}: {h.from_level} → <b>{h.to_level}</b>, риск {h.from_max_risk} → {h.to_max_risk} · {h.reason} ({h.decided_by_name})</div>)}</Card>}
-    <div className="row"><a className="btn" href="#/account"><Icon n="key" s={16} />Безопасность</a><button className="danger" onClick={async () => { await api.post('/auth/logout'); onLogout(); }}><Icon n="logout" s={16} />Выйти</button></div>
+    <div className="row"><a className="btn" href="#/account"><Icon n="key" s={16} />Безопасность</a><button className="danger" onClick={async () => { const n = (await outbox().catch(() => [])).length; if (n && await ui.ask(`На телефоне ${n} неотправленных действий (отчёты, отметки визитов). После выхода они будут удалены. Сначала подключитесь к интернету, чтобы они отправились.`, { confirmText: 'Выйти и удалить' }) === null) return; await api.post('/auth/logout').catch(() => {}); onLogout(); }}><Icon n="logout" s={16} />Выйти</button></div>
   </>;
 }
 
@@ -177,14 +218,28 @@ function Num({ v, set, step = 1, min = 0, max = 999, label }: { v?: number; set:
 }
 
 function SessionReport({ id }: { id: string }) {
-  const s = useLoad(() => api.get(`/pro/sessions/${id}`), [id]);
-  const cfg = useLoad(() => api.get(`/pro/sessions/${id}/report-config`), [id]);
+  const s = useLoad(() => pget(`/pro/sessions/${id}`), [id]);
+  const cfg = useLoad(() => pget(`/pro/sessions/${id}/report-config`), [id]);
   const ui = useUi();
   const [items, setItems] = useState<Record<string, any>>({});
   const [x, setX] = useState<any>({ aids: [], complaints: [] });
   const [txt, setTxt] = useState({ observations: '', familyRecommendations: '', nextPlan: '' });
   const [busy, setBusy] = useState(false); const [started] = useState(Date.now());
-  useEffect(() => { if (s.data?.structured) { const st = s.data.structured; setItems(Object.fromEntries(st.items.map((i: any) => [i.category, i]))); setX({ ...st, items: undefined }); } if (s.data) setTxt({ observations: s.data.observations ?? '', familyRecommendations: s.data.family_recommendations ?? '', nextPlan: s.data.next_plan ?? '' }); }, [s.data]);
+  const [ready, setReady] = useState(false); const [restored, setRestored] = useState<number | null>(null);
+  useEffect(() => {
+    if (!s.data) return;
+    if (s.data.structured) { const st = s.data.structured; setItems(Object.fromEntries(st.items.map((i: any) => [i.category, i]))); setX({ ...st, items: undefined }); }
+    setTxt({ observations: s.data.observations ?? '', familyRecommendations: s.data.family_recommendations ?? '', nextPlan: s.data.next_plan ?? '' });
+    const locked0 = ['submitted', 'confirmed'].includes(s.data.report_status);
+    (locked0 ? cacheDel(`draft:${id}`).then(() => null) : cacheGet<any>(`draft:${id}`)).then((c) => { // unsent work left on this phone wins
+      if (c) { setItems(c.value.items); setX(c.value.x); setTxt(c.value.txt); setRestored(c.at); }
+    }).catch(() => {}).finally(() => setReady(true));
+  }, [s.data]);
+  useEffect(() => { // autosave to the phone (encrypted) so nothing is lost if the app closes without a connection
+    if (!ready || !s.data || ['submitted', 'confirmed'].includes(s.data.report_status)) return;
+    const t = setTimeout(() => { cacheSet(`draft:${id}`, { items, x, txt }).catch(() => {}); }, 800);
+    return () => clearTimeout(t);
+  }, [items, x, txt, ready]);
   const req = useMemo(() => new Set<string>(cfg.data?.required ?? []), [cfg.data]);
   if (s.error) return <ErrorBox msg={s.error} />;
   if (!s.data || !cfg.data) return <Loading rows={8} />;
@@ -192,12 +247,22 @@ function SessionReport({ id }: { id: string }) {
   const structured = () => ({ items: Object.values(items), aids: x.aids?.length ? x.aids : undefined, tolerance: x.tolerance, fatigue: x.fatigue, bpBefore: x.bpBefore?.sys && x.bpBefore?.dia ? x.bpBefore : undefined, bpAfter: x.bpAfter?.sys && x.bpAfter?.dia ? x.bpAfter : undefined, hr: x.hr, spo2: x.spo2, complaints: x.complaints?.length ? x.complaints : undefined, painScore: x.painScore });
   const save = async (submit: boolean) => {
     setBusy(true);
+    const body = { structured: structured(), observations: txt.observations || undefined, familyRecommendations: txt.familyRecommendations || undefined, nextPlan: txt.nextPlan || undefined, submit };
     try {
-      const r = await api.put(`/pro/sessions/${id}/report`, { structured: structured(), observations: txt.observations || undefined, familyRecommendations: txt.familyRecommendations || undefined, nextPlan: txt.nextPlan || undefined, submit });
+      const r = await api.put(`/pro/sessions/${id}/report`, body);
+      await cacheDel(`draft:${id}`).catch(() => {}); await discard(`report:${id}`).catch(() => {});
       if (r.safetyAlerts?.length) ui.toast(`Сигнал безопасности: ${r.safetyAlerts.join('; ')}. Врач уведомлён.`, 'err');
       else ui.toast(submit ? `Отчёт отправлен за ${Math.round((Date.now() - started) / 1000)} с` : 'Черновик сохранён на сервере', 'ok');
       if (submit) location.hash = '/pro/today'; else s.reload();
-    } catch (e) { ui.toast(errText(e), 'err'); } finally { setBusy(false); }
+    } catch (e) {
+      if (!isNetworkError(e)) { ui.toast(errText(e), 'err'); return; }
+      // Offline: queue (replaces an earlier queued version of this report) and warn about safety right away
+      await enqueue({ method: 'PUT', url: `/pro/sessions/${id}/report`, body, label: `${submit ? 'Отчёт' : 'Черновик'}: визит #${s.data!.seq}, ${dt(s.data!.scheduled_start)}` }, `report:${id}`);
+      const alerts = localSafetyAlerts(body.structured);
+      if (alerts.length) await ui.ask(`Нет связи, врач НЕ уведомлён. Опасные показатели: ${alerts.join(', ')}. При угрозе жизни звоните 103, затем позвоните врачу TURA. Отчёт отправится автоматически при появлении связи.`, { confirmText: 'Понятно' });
+      else ui.toast(submit ? 'Нет связи: отчёт сохранён на телефоне и отправится автоматически' : 'Нет связи: черновик сохранён на телефоне', 'ok');
+      if (submit) location.hash = '/pro/today';
+    } finally { setBusy(false); }
   };
   const toggle = (code: string) => setItems((it) => { const n = { ...it }; if (n[code]) delete n[code]; else n[code] = { category: code }; return n; });
   const setItem = (code: string, k: string, v: any) => setItems((it) => ({ ...it, [code]: { ...it[code], [k]: v } }));
@@ -243,7 +308,8 @@ function SessionReport({ id }: { id: string }) {
       {!locked && <div className="row" style={{ position: 'sticky', bottom: 70, background: 'var(--bg)', padding: '8px 0' }}>
         <button onClick={() => save(false)}>Черновик</button><button className="primary lg" style={{ flex: 1 }} onClick={() => save(true)} disabled={!Object.keys(items).length}>Отправить отчёт</button></div>}
     </fieldset>
-    {!locked && <Card><button className="danger" style={{ width: '100%' }} onClick={async () => { const r = await ui.ask('Остановить занятие и уведомить врача', { placeholder: 'Причина (симптомы, показатели)', required: true, confirmText: 'Остановить' }); if (r) { try { await api.post(`/pro/sessions/${id}/stop`, { reason: r }); ui.toast('Занятие остановлено, врач уведомлён', 'ok'); location.hash = '/pro/today'; } catch (e) { ui.toast(errText(e), 'err'); } } }}><Icon n="alert" s={16} />Остановить занятие и уведомить врача</button></Card>}
-    <p className="small muted">Черновик хранится на сервере. Если связь пропала — данные остаются на экране, нажмите «Черновик» ещё раз.</p>
+    {!locked && <Card><button className="danger" style={{ width: '100%' }} onClick={async () => { const r = await ui.ask('Остановить занятие и уведомить врача', { placeholder: 'Причина (симптомы, показатели)', required: true, confirmText: 'Остановить' }); if (r) { try { await api.post(`/pro/sessions/${id}/stop`, { reason: r }); ui.toast('Занятие остановлено, врач уведомлён', 'ok'); location.hash = '/pro/today'; } catch (e) { if (!isNetworkError(e)) { ui.toast(errText(e), 'err'); return; } await enqueue({ method: 'POST', url: `/pro/sessions/${id}/stop`, body: { reason: r }, label: `Остановка занятия #${s.data!.seq}` }, `stop:${id}`); await ui.ask('Нет связи — врач НЕ уведомлён. При угрозе жизни звоните 103, затем позвоните врачу TURA по телефону. Остановка будет отправлена автоматически при появлении связи.', { confirmText: 'Понятно' }); location.hash = '/pro/today'; } } }}><Icon n="alert" s={16} />Остановить занятие и уведомить врача</button></Card>}
+    {restored && !locked && <p className="small muted">Восстановлено с телефона: несохранённые изменения от {new Date(restored).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}.</p>}
+    <p className="small muted">Пока отчёт не отправлен, изменения сохраняются на телефоне в зашифрованном виде. Без связи «Черновик» и «Отправить» ставят отчёт в очередь — он уйдёт сам, когда появится интернет.</p>
   </>;
 }

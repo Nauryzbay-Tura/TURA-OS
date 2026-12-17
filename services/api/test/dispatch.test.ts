@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { setup, login, expectOk, Client } from './helpers.js';
-import { closePool } from '../src/db/index.js';
+import { closePool, getPool } from '../src/db/index.js';
 
 let app: FastifyInstance; let demo: any;
 let mgr: Client, doc: Client, fin: Client, i1: Client, i2: Client, i3: Client;
@@ -97,6 +97,20 @@ describe('Перенос, отмена, замена', () => {
     expect(r.makeUp).toBeTruthy();
     const now = (await i3.get('/pro/sessions')).body.filter((s: any) => s.patient_id === patientId);
     expect(now.filter((s: any) => s.status === 'scheduled')).toHaveLength(10);
+  });
+
+  it('начало визита, записанное без связи (T-32): время в пределах суток и не раньше 3 ч до плана', async () => {
+    const s = sess[3];
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    expect((await i3.post(`/dispatch/sessions/${s.id}/start`, { at: at(3600e3) })).status).toBe(400);        // future
+    expect((await i3.post(`/dispatch/sessions/${s.id}/start`, { at: at(-30 * 3600e3) })).status).toBe(400);  // older than 24 h
+    expect((await i3.post(`/dispatch/sessions/${s.id}/start`, { at: at(-600e3) })).status).toBe(404);       // visit is 2 weeks ahead
+    await getPool().query(`update therapy_sessions set scheduled_start=now() - interval '20 minutes', scheduled_end=now() + interval '40 minutes' where id=$1`, [s.id]);
+    const startedAt = at(-15 * 60e3);
+    const r = expectOk(await i3.post(`/dispatch/sessions/${s.id}/start`, { at: startedAt }));
+    expect(new Date(r.actualStart).toISOString()).toBe(startedAt);
+    const again = expectOk(await i3.post(`/dispatch/sessions/${s.id}/start`, { at: at(0) })); // queued twice → first time kept
+    expect(new Date(again.actualStart).toISOString()).toBe(startedAt);
   });
 
   it('разовая замена: неподходящий специалист отклонён, подходящий получает доступ к карте', async () => {
