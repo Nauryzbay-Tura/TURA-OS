@@ -233,7 +233,15 @@ export async function dispatchRoutes(app: FastifyInstance) {
   app.post('/dispatch/sessions/:id/start', async (req) => {
     const c = auth(req); requirePerm(c, 'session.report');
     const { id } = req.params as { id: string };
-    const r = await q(db, `update therapy_sessions set actual_start=coalesce(actual_start, now()) where id=$1 and specialist_id=$2 and status='scheduled' returning actual_start`, [id, c.specialistId]);
+    // `at` — time the visit actually started, recorded on the phone while offline (T-32); bounded so it cannot be backdated far or set in the future
+    const b = parse(z.object({ at: z.string().datetime({ offset: true }).optional() }), req.body ?? {});
+    let at = new Date();
+    if (b.at) {
+      at = new Date(b.at);
+      if (at.getTime() > Date.now() + 2 * 60e3 || at.getTime() < Date.now() - 24 * 3600e3) throw badRequest('Время начала визита вне допустимого диапазона (последние 24 часа)');
+    }
+    const r = await q(db, `update therapy_sessions set actual_start=coalesce(actual_start, $3::timestamptz) where id=$1 and specialist_id=$2 and status='scheduled'
+      and (not $4::boolean or $3::timestamptz >= scheduled_start - interval '3 hours') returning actual_start`, [id, c.specialistId, at.toISOString(), !!b.at]);
     if (!r.length) throw hidden('session');
     return { ok: true, actualStart: r[0].actual_start };
   });

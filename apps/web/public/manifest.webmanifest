@@ -1,0 +1,11 @@
+{
+  "name": "TURA OS",
+  "short_name": "TURA",
+  "lang": "ru",
+  "start_url": "/#/pro/today",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1F3B00",
+  "icons": [{ "src": "/tura-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }]
+}

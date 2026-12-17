@@ -44,6 +44,7 @@
 | Content-Security-Policy (только свой origin, без inline-скриптов, запрет встраивания), HSTS в production за HTTPS | `app.ts` |
 | AES-256-GCM с фиксированной длиной тега 16 байт | `core/crypto.ts` |
 | Шифрование свободного клинического текста AES-256-GCM на уровне приложения, ротация ключа, перешифровка при запуске (v0.3.0, ADR-017) | `core/fieldcrypt.ts`, `db/reencrypt.ts`, `fieldcrypt.test.ts` |
+| Работа TURA Pro без связи: данные на телефоне только в зашифрованном виде (AES-GCM, неизвлекаемый ключ), 24 ч, удаление при выходе; service worker не кэширует API (ADR-018) | `apps/web/src/offline.ts`, `public/sw.js`, e2e «TURA Pro offline» |
 | Политика хранения данных | `docs/DATA_RETENTION.md` |
 
 ## Не реализовано (блокеры для production)
