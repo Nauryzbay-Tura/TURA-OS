@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { getPool, q, one, tx, Db } from '../db/index.js';
 import { auth, parse } from '../app.js';
@@ -67,7 +68,7 @@ export async function createLead(db: Db, ctx: Ctx | null, orgId: string, b: z.in
     `insert into leads(organization_id, branch_id, contact_name, phone, phone_normalized, city, district, source_id, partner_id, utm, preliminary_info, manager_id, created_by)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12) returning *`,
     [orgId, branchId, b.contactName, b.phone ?? null, phoneN, b.city ?? null, b.district ?? null, src?.id ?? null, partner?.id ?? null,
-      JSON.stringify(b.utm ?? {}), b.preliminaryInfo ?? null, ctx?.userId ?? null]);
+      JSON.stringify(b.utm ?? {}), enc(b.preliminaryInfo ?? null), ctx?.userId ?? null]);
   await q(db, `insert into lead_stage_history(lead_id, to_stage, changed_by) values ($1,'new',$2)`, [lead.id, ctx?.userId ?? null]);
   if (partner) await q(db, `insert into referrals(partner_id, lead_id, channel) values ($1,$2,$3)`, [partner.id, lead.id, b.utm?.channel ?? 'link']);
   await audit(db, ctx, 'lead.create', 'lead', lead.id, { orgId });
@@ -177,7 +178,7 @@ export async function crmRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     await getScopedLead(db, c, id);
     const b = parse(z.object({ channel: z.enum(['phone', 'whatsapp', 'instagram', 'email', 'visit', 'other']), direction: z.enum(['in', 'out']), summary: z.string().min(1).max(4000) }), req.body);
-    const r = await one(db, `insert into communications(lead_id, channel, direction, summary, author_id) values ($1,$2,$3,$4,$5) returning *`, [id, b.channel, b.direction, b.summary, c.userId]);
+    const r = await one(db, `insert into communications(lead_id, channel, direction, summary, author_id) values ($1,$2,$3,$4,$5) returning *`, [id, b.channel, b.direction, enc(b.summary), c.userId]);
     reply.status(201); return r;
   });
 

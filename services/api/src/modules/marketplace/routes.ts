@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { enc, encFields } from '../../core/fieldcrypt.js';
 import { z } from 'zod';
 import { getPool, q, one, tx, Db } from '../../db/index.js';
 import { auth, parse } from '../../app.js';
@@ -314,9 +315,9 @@ export async function marketplaceRoutes(app: FastifyInstance) {
                   structured=$13, safety_alert=$14,
                   actual_end = case when $11='submitted' and actual_start is not null then coalesce(actual_end, now()) else actual_end end,
                   status = case when $11='submitted' then 'completed' else status end where id=$1`,
-        [id, b.goals ?? null, b.interventions ?? null, b.patientResponse ?? null, b.assistanceLevel ?? null, b.observations ?? null, b.safetyNotes ?? null,
-          b.adverseEvent, b.familyRecommendations ?? null, b.nextPlan ?? null, b.submit ? 'submitted' : 'draft', version, b.structured ? JSON.stringify(b.structured) : null, alerts.length > 0]);
-      await q(t, `insert into session_report_history(session_id, version, snapshot, author_id) values ($1,$2,$3,$4)`, [id, version, JSON.stringify(b), c.userId]);
+        [id, enc(b.goals ?? null), enc(b.interventions ?? null), enc(b.patientResponse ?? null), b.assistanceLevel ?? null, enc(b.observations ?? null), enc(b.safetyNotes ?? null),
+          b.adverseEvent, enc(b.familyRecommendations ?? null), enc(b.nextPlan ?? null), b.submit ? 'submitted' : 'draft', version, b.structured ? JSON.stringify(b.structured) : null, alerts.length > 0]);
+      await q(t, `insert into session_report_history(session_id, version, snapshot, author_id) values ($1,$2,$3,$4)`, [id, version, JSON.stringify(encFields(b, ['goals', 'interventions', 'patientResponse', 'observations', 'safetyNotes', 'familyRecommendations', 'nextPlan'])), c.userId]);
       if (b.submit) {
         await assertPeriodOpen(t, s.organization_id, s.service_date);
         const earned = Math.floor(s.net / s.sessions_planned) + (s.seq <= s.net % s.sessions_planned ? 1 : 0);

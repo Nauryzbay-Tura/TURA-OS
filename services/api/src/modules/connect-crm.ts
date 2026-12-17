@@ -1,5 +1,6 @@
 /** TURA Connect — partner CRM, agreements, QR links, secure sharing of conclusions, partner network analytics. */
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import QRCode from 'qrcode';
 import { getPool, q, one, tx } from '../db/index.js';
@@ -168,7 +169,7 @@ export async function connectCrmRoutes(app: FastifyInstance) {
     const r = await tx(async (t) => {
       const lead = await one(t, `insert into leads(organization_id, branch_id, contact_name, phone, phone_normalized, source_id, partner_id, utm, preliminary_info)
                                  values ($1,$2,$3,$4,regexp_replace($4,'\\D','','g'),$5,$6,'{"channel":"partner_portal"}',$7) returning id`,
-        [c.orgId, branch.id, b.contactName, b.phone, src?.id ?? null, p.id, `Запрос междисциплинарной консультации: ${b.question}`]);
+        [c.orgId, branch.id, b.contactName, b.phone, src?.id ?? null, p.id, enc(`Запрос междисциплинарной консультации: ${b.question}`)]);
       await q(t, `insert into lead_stage_history(lead_id, to_stage, changed_by) values ($1,'new',$2)`, [lead.id, c.userId]);
       await q(t, `insert into referrals(partner_id, lead_id, channel, note) values ($1,$2,'e-referral',$3)`, [p.id, lead.id, b.question.slice(0, 500)]);
       await q(t, `insert into tasks(organization_id, title, lead_id, assignee_id, due_at, created_by) values ($1,$2,$3,$4, now() + interval '1 day', $5)`,

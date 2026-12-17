@@ -1,3 +1,4 @@
+import { enc } from './fieldcrypt.js';
 import { Db, q } from '../db/index.js';
 import type { Ctx } from './rbac.js';
 
@@ -10,5 +11,5 @@ export async function audit(db: Db, ctx: Ctx | null, action: string, entity: str
 
 export async function notify(db: Db, userId: string, kind: string, title: string, body?: string, link?: string) {
   await q(db, `insert into notifications(user_id, kind, title, body, link) values ($1,$2,$3,$4,$5)`,
-    [userId, kind, title, body ?? null, link ?? null]);
+    [userId, kind, title, enc(body ?? null), link ?? null]);
 }

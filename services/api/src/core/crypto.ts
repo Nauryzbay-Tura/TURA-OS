@@ -4,7 +4,8 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
  * Application-level encryption for small secrets (TOTP seeds). Key from TURA_SECRET_KEY (32+ chars).
  * Production refuses to start without it (see server.ts); development uses a fixed, clearly marked dev key.
  */
-const DEV_KEY = 'DEV-ONLY-tura-os-insecure-key-do-not-use-in-prod';
+/** Development/test fallback only; production refuses to start without TURA_SECRET_KEY. */
+export const DEV_KEY = 'DEV-ONLY-tura-os-insecure-key-do-not-use-in-prod';
 function key(): Buffer {
   const k = process.env.TURA_SECRET_KEY ?? (process.env.NODE_ENV === 'production' ? '' : DEV_KEY);
   if (k.length < 32) throw new Error('TURA_SECRET_KEY must be set (>= 32 chars)');

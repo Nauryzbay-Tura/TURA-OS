@@ -1,5 +1,6 @@
 /** TURA Pro — specialist's working cabinet (mobile-first API). */
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { getPool, q, one } from '../db/index.js';
 import { auth, parse } from '../app.js';
@@ -77,7 +78,7 @@ export async function proRoutes(app: FastifyInstance) {
     if (!c.specialistId) return reply.status(404).send({ error: 'not_found' });
     const b = parse(z.object({ patientId: z.string().uuid().optional(), question: z.string().min(5).max(2000), urgency: z.enum(['normal', 'urgent']).default('normal') }), req.body);
     if (b.patientId) await assertPatientAccess(db, c, b.patientId, 'clinical');
-    const r = await one(db, `insert into supervision_requests(organization_id, specialist_id, patient_id, question, urgency) values ($1,$2,$3,$4,$5) returning *`, [c.orgId, c.specialistId, b.patientId ?? null, b.question, b.urgency]);
+    const r = await one(db, `insert into supervision_requests(organization_id, specialist_id, patient_id, question, urgency) values ($1,$2,$3,$4,$5) returning *`, [c.orgId, c.specialistId, b.patientId ?? null, enc(b.question), b.urgency]);
     for (const u of await q(db, `select distinct ur.user_id from user_roles ur join users u on u.id=ur.user_id where u.organization_id=$1 and ur.role_code in ('clinical_supervisor','medical_director') and ur.revoked_at is null`, [c.orgId]))
       await notify(db, u.user_id, 'supervision', b.urgency === 'urgent' ? 'СРОЧНО: запрос супервизии' : 'Запрос супервизии', b.question.slice(0, 200));
     await audit(db, c, 'supervision.request', 'supervision_request', r.id, { patientId: b.patientId ?? null });

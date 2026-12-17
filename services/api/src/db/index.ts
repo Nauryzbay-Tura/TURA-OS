@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { decDeep } from '../core/fieldcrypt.js';
 
 // BIGINT (int8) → JS number. Safe: money is stored in tiyn and checked with Number.isSafeInteger.
 pg.types.setTypeParser(20, (v) => Number(v));
@@ -26,7 +27,7 @@ export async function closePool() {
 /** Parameterised query only — never interpolate user input into SQL text. */
 export async function q<T = any>(db: Db, text: string, params: unknown[] = []): Promise<T[]> {
   const r = await db.query(text, params as any[]);
-  return r.rows as T[];
+  return decDeep(r.rows) as T[]; // transparent field decryption (core/fieldcrypt.ts)
 }
 
 export async function one<T = any>(db: Db, text: string, params: unknown[] = []): Promise<T | null> {

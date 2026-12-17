@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { getPool, q, one, tx, Db } from '../db/index.js';
 import { auth, parse } from '../app.js';
@@ -156,8 +157,8 @@ export async function clinicalRoutes(app: FastifyInstance) {
                  comorbidities=coalesce($5,comorbidities), history=coalesce($6,history), contraindications=coalesce($7,contraindications),
                  risk_level=coalesce($8,risk_level), red_flags=coalesce($9,red_flags), responsible_physician_id=coalesce($10,responsible_physician_id),
                  updated_by=$11, updated_at=now() where patient_id=$1`,
-      [id, b.primaryDiagnosis ?? null, b.icd10 ?? null, b.onsetDate ?? null, b.comorbidities ?? null, b.history ?? null, b.contraindications ?? null,
-        b.riskLevel ?? null, b.redFlags ?? null, b.responsiblePhysicianId ?? null, c.userId]);
+      [id, b.primaryDiagnosis ?? null, b.icd10 ?? null, b.onsetDate ?? null, enc(b.comorbidities ?? null), enc(b.history ?? null), enc(b.contraindications ?? null),
+        b.riskLevel ?? null, enc(b.redFlags ?? null), b.responsiblePhysicianId ?? null, c.userId]);
     await audit(db, c, 'patient.clinical.update', 'clinical_profile', id, { patientId: id, details: { fields: Object.keys(b) } });
     return { ok: true };
   });
@@ -237,7 +238,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
       if (!b.changeReason) throw badRequest('Укажите причину изменения плана');
     }
     const r = await one(db, `insert into treatment_plans(patient_id, summary, approaches, precautions, required_metrics, author_id, version, previous_id, change_reason) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
-      [id, b.summary, b.approaches ?? null, b.precautions ?? null, b.requiredMetrics, c.userId, prev ? prev.version + 1 : 1, prev?.id ?? null, b.changeReason ?? null]);
+      [id, enc(b.summary), enc(b.approaches ?? null), enc(b.precautions ?? null), b.requiredMetrics, c.userId, prev ? prev.version + 1 : 1, prev?.id ?? null, enc(b.changeReason ?? null)]);
     await audit(db, c, 'plan.create', 'treatment_plan', r.id, { patientId: id });
     reply.status(201); return r;
   });
@@ -398,7 +399,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
       '', '---', '_Черновик сформирован автоматически из подтверждённых данных TURA OS. Требует проверки и утверждения уполномоченным специалистом._',
     ].filter((x) => x !== '').join('\n');
     const r = await one(db, `insert into documents(patient_id, course_id, kind, title, body_md, author_id) values ($1,$2,$3,$4,$5,$6) returning *`,
-      [id, b.courseId ?? null, b.kind, titles[b.kind], body, c.userId]);
+      [id, b.courseId ?? null, b.kind, titles[b.kind], enc(body), c.userId]);
     await audit(db, c, 'document.generate', 'document', r.id, { patientId: id });
     reply.status(201); return r;
   });
@@ -422,7 +423,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
     await assertPatientAccess(db, c, d.patient_id, 'clinical');
     if (d.status === 'approved') throw conflict('already approved');
     await q(db, `update documents set status='approved', approved_by=$2, approved_at=now(), visible_to_family=$3, body_md=coalesce($4, body_md) where id=$1`,
-      [id, c.userId, b.visibleToFamily, b.bodyMd ?? null]);
+      [id, c.userId, b.visibleToFamily, enc(b.bodyMd ?? null)]);
     await audit(db, c, 'document.approve', 'document', id, { patientId: d.patient_id });
     return { ok: true };
   });
@@ -450,7 +451,7 @@ export async function clinicalRoutes(app: FastifyInstance) {
 
 export async function reportIncident(db: Db, c: Ctx, b: { patientId: string; sessionId?: string; severity: string; description: string; sessionStopped: boolean }) {
   const r = await one(db, `insert into incidents(patient_id, session_id, reported_by, severity, description, session_stopped) values ($1,$2,$3,$4,$5,$6) returning *`,
-    [b.patientId, b.sessionId ?? null, c.userId, b.severity, b.description, b.sessionStopped]);
+    [b.patientId, b.sessionId ?? null, c.userId, b.severity, enc(b.description), b.sessionStopped]);
   const prof = await one(db, `select responsible_physician_id from clinical_profiles where patient_id=$1`, [b.patientId]);
   const targets = new Set<string>();
   if (prof?.responsible_physician_id) targets.add(prof.responsible_physician_id);

@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { enc } from '../core/fieldcrypt.js';
 import { z } from 'zod';
 import { getPool, q, one } from '../db/index.js';
 import { auth, parse } from '../app.js';
@@ -94,7 +95,7 @@ export async function familyRoutes(app: FastifyInstance) {
     const co = b.courseId ? await one(db, `select co.id, (select a.specialist_id from assignments a where a.course_id=co.id and a.status in ('assigned','active','completed') order by a.created_at desc limit 1) sp
                                              from courses co where co.id=$1 and co.patient_id=$2`, [b.courseId, id]) : null;
     if (b.courseId && !co) throw hidden('course');
-    const r = await one(db, `insert into patient_feedback(patient_id, course_id, specialist_id, rating, text, author_id) values ($1,$2,$3,$4,$5,$6) returning id`, [id, co?.id ?? null, co?.sp ?? null, b.rating, b.text ?? null, c.userId]);
+    const r = await one(db, `insert into patient_feedback(patient_id, course_id, specialist_id, rating, text, author_id) values ($1,$2,$3,$4,$5,$6) returning id`, [id, co?.id ?? null, co?.sp ?? null, b.rating, enc(b.text ?? null), c.userId]);
     await audit(db, c, 'family.feedback', 'patient_feedback', r.id, { patientId: id, details: { rating: b.rating } });
     reply.status(201); return { ok: true };
   });
