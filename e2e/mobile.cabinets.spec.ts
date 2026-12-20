@@ -46,3 +46,16 @@ test('referring doctor (partner portal): referral link and consent-gated consult
   await expect(page.getByText('Запрос передан координатору')).toBeVisible();
   expect(problems).toEqual([]);
 });
+
+test('instructor (TURA Pro): own patient map opens from Today (T-42)', async ({ page }) => {
+  const problems = watch(page);
+  await login(page, 'instructor1@tura.test');
+  await page.locator('.bottom-nav').getByText('Сегодня').click();
+  await page.getByRole('button', { name: 'Карта' }).click();
+  await expect(page.locator('.pmap.leaflet-container')).toBeVisible();
+  await expect(page.getByText('Вы видите только своих пациентов')).toBeVisible();
+  await expect(page.locator('.m-body .alert.err')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await a11y(page, 'pro-map');
+  expect(problems).toEqual([]);
+});

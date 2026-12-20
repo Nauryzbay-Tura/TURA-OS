@@ -76,3 +76,17 @@ test('finance: P&L and cash forecast render with numbers', async ({ page }) => {
   await expect(page.locator('table tbody tr')).toHaveCount(8);
   expect(problems).toEqual([]);
 });
+
+test('owner: patient map in Dispatch (T-42) renders without CSP or JS errors', async ({ page }) => {
+  const problems = watch(page);
+  await login(page, 'owner@tura.test');
+  await page.goto('/#/dispatch');
+  await page.getByRole('tab', { name: 'Карта' }).click();
+  await expect(page.locator('.pmap.leaflet-container')).toBeVisible();
+  await page.getByRole('button', { name: 'Месяц' }).click();
+  await expect(page.getByText(/Точных точек: \d+ из \d+/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Центры районов' })).toBeVisible();
+  await expect(page.locator('.alert.err')).toHaveCount(0);
+  await a11y(page, 'dispatch-map');
+  expect(problems).toEqual([]);
+});

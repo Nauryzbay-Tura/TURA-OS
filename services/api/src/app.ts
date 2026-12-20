@@ -21,6 +21,7 @@ import { adminRoutes } from './modules/admin.js';
 import { connectRoutes } from './modules/connect.js';
 import { analyticsRoutes, analyticsExtraRoutes } from './modules/analytics.js';
 import { dispatchRoutes } from './modules/dispatch/routes.js';
+import { mapRoutes, tileOrigin } from './modules/dispatch/map.js';
 import { specialistRoutes } from './modules/specialists.js';
 import { documentRoutes } from './modules/documents.js';
 import { proRoutes } from './modules/pro.js';
@@ -49,7 +50,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: true, bodyLimit: 1_000_000 });
   await app.register(helmet, {
     contentSecurityPolicy: { useDefaults: false, directives: {
-      defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:'],
+      defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:', ...tileOrigin()],
       fontSrc: ["'self'"], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"],
     } },
     hsts: process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE !== 'false',
@@ -103,6 +104,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<Fastify
   await app.register(analyticsRoutes, { prefix: '/api/v1' });
   await app.register(analyticsExtraRoutes, { prefix: '/api/v1' });
   await app.register(dispatchRoutes, { prefix: '/api/v1' });
+  await app.register(mapRoutes, { prefix: '/api/v1' });
   await app.register(specialistRoutes, { prefix: '/api/v1' });
   await app.register(documentRoutes, { prefix: '/api/v1' });
   await app.register(proRoutes, { prefix: '/api/v1' });

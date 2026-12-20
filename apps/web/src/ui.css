@@ -149,3 +149,10 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--brand-50); }
 }
 @media (max-width: 560px) { .g2, .g3 { grid-template-columns: 1fr; } .g4, .g5 { grid-template-columns: repeat(2, minmax(0,1fr)); } .drawer { padding: 14px; } .kpi .v { font-size: 18px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Карта пациентов (T-42) */
+.pmap-wrap { isolation: isolate; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.pmap { height: 60vh; min-height: 360px; width: 100%; }
+@media (max-width: 700px) { .pmap { height: 52vh; min-height: 300px; } }
+.pmap-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+.pmap-dot.hollow { border: 2px dashed #475569; background: transparent; }

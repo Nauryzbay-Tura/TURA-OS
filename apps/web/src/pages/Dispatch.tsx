@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { addDays, api, can, d, dt, errText, iso, Me, time } from '../api';
 import { useLoad } from '../hooks';
 import { Badge, Card, DataTable, Drawer, Empty, ErrorBox, Icon, Loading, ProgressBar, Seg, Tabs, useUi } from '../ui/kit';
@@ -8,15 +8,17 @@ const HOUR0 = 8, HOUR1 = 21, PX = 48; // px per hour
 const localHM = (s: string) => { const t = new Date(new Date(s).getTime() + 5 * 3600e3); return t.getUTCHours() + t.getUTCMinutes() / 60; };
 const localDay = (s: string) => new Date(new Date(s).getTime() + 5 * 3600e3).toISOString().slice(0, 10);
 const monday = (s: string) => { const x = new Date(s + 'T12:00:00Z'); const wd = (x.getUTCDay() + 6) % 7; return addDays(s, -wd); };
+const PatientMap = lazy(() => import('../ui/PatientMap'));
 const W = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 export function Dispatch({ me }: { me: Me }) {
   const manage = can(me, 'assignment.manage', 'assignment.confirm');
-  const [tab, setTab] = useState<'cal' | 'slots' | 'util' | 'geo' | 'travel'>('cal');
+  const [tab, setTab] = useState<'cal' | 'map' | 'slots' | 'util' | 'geo' | 'travel'>('cal');
   return <>
     <div className="page-head"><h1>Расписание</h1></div>
-    <Tabs tabs={[['cal', 'Календарь'], ['slots', 'Свободные окна'], ['util', 'Загрузка'], ...(manage ? [['geo', 'По районам'], ['travel', 'Время в пути']] as any : [])]} value={tab} onChange={setTab} />
+    <Tabs tabs={[['cal', 'Календарь'], ['map', 'Карта'], ['slots', 'Свободные окна'], ['util', 'Загрузка'], ...(manage ? [['geo', 'По районам'], ['travel', 'Время в пути']] as any : [])]} value={tab} onChange={setTab} />
     {tab === 'cal' && <Calendar manage={manage} />}
+    {tab === 'map' && <MapTab manage={manage} />}
     {tab === 'slots' && <Slots me={me} />}
     {tab === 'util' && <Util />}
     {tab === 'geo' && <Geo />}
@@ -107,6 +109,31 @@ function SessionDrawer({ s, onClose, manage, conflicts, sps, onDone }: { s: any;
     <h3>История изменений</h3>
     {!hist.data?.length ? <div className="small muted">Изменений не было</div> : hist.data.map((h: any) => <div key={h.id} className="small" style={{ marginBottom: 4 }}>{dt(h.at)} · {h.kind} · {h.by_name ?? 'система'}{h.reason ? ` — ${h.reason}` : ''}</div>)}
   </Drawer>;
+}
+
+function MapTab({ manage }: { manage: boolean }) {
+  const [view, setView] = useState<'day' | 'week' | 'month'>('week');
+  const [anchor, setAnchor] = useState(iso(new Date()));
+  const [sp, setSp] = useState('');
+  const range = useMemo(() => {
+    if (view === 'day') return { from: anchor, to: anchor };
+    if (view === 'week') { const m = monday(anchor); return { from: m, to: addDays(m, 6) }; }
+    const first = anchor.slice(0, 8) + '01'; const x = new Date(first + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + 1); x.setUTCDate(0); return { from: first, to: iso(x) };
+  }, [view, anchor]);
+  const sps = useLoad(() => (manage ? api.get('/specialists') : Promise.resolve([])));
+  const qs = new URLSearchParams({ ...range, ...(sp ? { specialistId: sp } : {}) }).toString();
+  const r = useLoad(() => api.get(`/dispatch/map?${qs}`), [qs]);
+  return <>
+    <div className="filters">
+      <Seg items={[['day', 'День'], ['week', 'Неделя'], ['month', 'Месяц']]} value={view} onChange={setView} />
+      <input type="date" value={anchor} onChange={(e) => e.target.value && setAnchor(e.target.value)} aria-label="Дата" />
+      <button className="sm ghost" onClick={() => setAnchor(iso(new Date()))}>Сегодня</button>
+      {manage && <select value={sp} onChange={(e) => setSp(e.target.value)} aria-label="Специалист"><option value="">Все специалисты</option>{(sps.data ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.full_name}</option>)}</select>}
+      <span className="small muted">{d(range.from)} — {d(range.to)}</span>
+    </div>
+    {r.error ? <ErrorBox msg={r.error} retry={r.reload} /> : !r.data ? <Loading rows={8} /> : <Suspense fallback={<Loading rows={8} />}><PatientMap data={r.data} manage={manage} onChanged={r.reload} /></Suspense>}
+    <p className="small muted">Пациенты с визитами за период. Точка ставится вручную или по GPS телефона специалиста у пациента; адреса никуда не отправляются.</p>
+  </>;
 }
 
 function Slots({ me }: { me: Me }) {

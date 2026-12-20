@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+const PatientMap = lazy(() => import('../ui/PatientMap'));
 import { api, d, dt, errText, kzt, time, Me } from '../api';
 import { useLoad } from '../hooks';
 import { useT } from '../i18n';
@@ -18,6 +19,7 @@ export function Pro({ me, tab = 'today', sub, onLogout }: { me: Me; tab?: string
   ];
   let body;
   if (tab === 'session' && sub) body = <SessionReport id={sub} />;
+  else if (tab === 'map') body = <ProMap />;
   else if (tab === 'patients') body = <ProPatients />;
   else if (tab === 'offers') body = <Offers onChange={home.reload} />;
   else if (tab === 'money') body = <Money />;
@@ -26,7 +28,7 @@ export function Pro({ me, tab = 'today', sub, onLogout }: { me: Me; tab?: string
   return <div className="m-shell">
     <header className="m-head"><img src="/tura-icon.png" alt="" style={{ background: '#fff', borderRadius: 6, padding: 2 }} /><span className="t">TURA Pro</span><span className="spacer" /><span className="small" style={{ opacity: .8 }}>{me.name}</span></header>
     <div className="m-body">{body}</div>
-    <BottomNav items={items} active={tab === 'session' ? '/pro/today' : `/pro/${tab}`} />
+    <BottomNav items={items} active={tab === 'session' || tab === 'map' ? '/pro/today' : `/pro/${tab}`} />
   </div>;
 }
 
@@ -40,7 +42,7 @@ function Today({ h }: { h: ReturnType<typeof useLoad<any>> }) {
       <div className="row" style={{ marginTop: 4 }}><span className="pill-time">{time(x.next.scheduled_start)}</span><div style={{ flex: 1 }}><b>{x.next.patient_name}</b><div className="small muted">{d(x.next.scheduled_start)} · {x.next.district ?? ''} {x.next.address ?? ''}</div></div>
         {(x.next.risk_level ?? 1) >= 2 && <Badge kind="bad">риск {x.next.risk_level}</Badge>}</div></Card>}
     {x.warnings.length > 0 && <div className="alert warn" role="alert"><Icon n="alert" /><div>{x.warnings.map((w: any) => <div key={w.sessionId}><b>{w.patient}</b>{w.redFlags ? ` — ${w.redFlags}` : ''}{w.precautions ? ` · ${w.precautions}` : ''}</div>)}</div></div>}
-    <Card title={`Сегодня · ${x.today.length}`}>
+    <Card title={`Сегодня · ${x.today.length}`} actions={<button className="sm" onClick={() => (location.hash = '/pro/map')}><Icon n="map" s={14} />Карта</button>}>
       {!x.today.length ? <Empty text="Сегодня визитов нет" icon="calendar" /> : x.today.map((s: any) => <div key={s.id} className="list-item" onClick={() => (location.hash = `/pro/session/${s.id}`)} style={{ cursor: 'pointer' }}>
         <span className="pill-time">{time(s.scheduled_start)}</span><div style={{ flex: 1 }}><b>{s.patient_name}</b><div className="small muted">#{s.seq}/{s.sessions_planned} · {s.district ?? ''}</div></div>
         {s.status === 'completed' ? <Badge kind="ok">отчёт</Badge> : s.actual_start ? <Badge kind="info">идёт</Badge> :
@@ -57,6 +59,19 @@ function Today({ h }: { h: ReturnType<typeof useLoad<any>> }) {
       <div className="kpi"><div className="l">Активные курсы</div><div className="v">{x.activeCourses}</div></div>
       <div className="kpi" onClick={() => (location.hash = '/pro/offers')}><div className="l">Новые назначения</div><div className="v">{x.newOffers}</div></div>
     </div>
+  </>;
+}
+
+function ProMap() {
+  const [week, setWeek] = useState(false);
+  const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  const to = week ? new Date(Date.now() + 5 * 3600e3 + 6 * 864e5).toISOString().slice(0, 10) : today;
+  const r = useLoad(() => api.get(`/dispatch/map?from=${today}&to=${to}`), [to]);
+  return <>
+    <div className="row" style={{ marginBottom: 8 }}><button className="sm ghost" onClick={() => (location.hash = '/pro/today')}><Icon n="chevronL" s={14} />Назад</button><span className="spacer" style={{ flex: 1 }} />
+      <button className={'chip' + (!week ? ' on' : '')} onClick={() => setWeek(false)}>Сегодня</button><button className={'chip' + (week ? ' on' : '')} onClick={() => setWeek(true)}>7 дней</button></div>
+    {r.error ? <ErrorBox msg={r.error} retry={r.reload} /> : !r.data ? <Loading rows={6} /> : <Suspense fallback={<Loading rows={6} />}><PatientMap data={r.data} manage={false} onChanged={r.reload} /></Suspense>}
+    <p className="small muted">Вы видите только своих пациентов. У пациента дома нажмите на него и «Я у пациента — взять GPS», чтобы точка стала точной.</p>
   </>;
 }
 

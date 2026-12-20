@@ -112,6 +112,9 @@ export async function seedDemo(db: Db) {
   const s3 = await createSpecialist(db, i3.id, branch.id, { profession: 'instructor', level: 'advanced', maxRisk: 3, districts: ['Байконур', 'Есиль'], comps: ['stroke_rehab', 'gait_training', 'bobath', 'high_risk_transfers'], quality: 0.7, verifier: doctor.id });
   const pUser = await createUser(db, org.id, 'neurologist@partner.test', 'Невролог-партнёр (демо)', ['clinical_partner']);
   const partner = await one(db, `insert into partners(organization_id, category, model, name, referral_code, user_id, status, manager_id) values ($1,'neurologist','medical','Невролог-партнёр (демо)','MD-DEMO01',$2,'active',$3) returning *`, [org.id, pUser.id, sales.id]);
+  // Центры районов Астаны — приблизительно, для пациентов без своей точки. Уточняются в «Расписание → Карта».
+  for (const [district, lat, lon] of [['Есиль', 51.105, 71.425], ['Алматы', 51.150, 71.500], ['Сарыарка', 51.195, 71.400], ['Байконур', 51.180, 71.460], ['Нура', 51.065, 71.390]] as const)
+    await q(db, `insert into district_geo(organization_id, district, lat, lon) values ($1,$2,$3,$4) on conflict do nothing`, [org.id, district, lat, lon]);
   return { org, branch, users: { owner, doctor, supervisor, sales, fin, i1, i2, i3, pUser }, specialists: { s1, s2, s3 }, partner };
 }
 
